@@ -140,7 +140,7 @@ export function normalizeBook(book) {
   if (!book) return null;
 
   const authorsArr = Array.isArray(book.authors)
-    ? book.authors
+    ? book.authors.map(a => (typeof a === 'string' ? a : a?.author_name)).filter(Boolean)
     : (book.author ? [book.author] : ['Penulis Tidak Diketahui']);
   
   const authorName = authorsArr.join(', ');
@@ -149,7 +149,7 @@ export function normalizeBook(book) {
     : 'julian-cross';
 
   const categoriesArr = Array.isArray(book.categories)
-    ? book.categories
+    ? book.categories.map(c => (typeof c === 'string' ? c : c?.category_name)).filter(Boolean)
     : (book.category ? [book.category] : ['Fiksi Sastra']);
 
   const primaryCategory = categoriesArr[0] || 'Fiksi Sastra';
@@ -349,7 +349,96 @@ export const authApi = {
  * 2. Buku API
  * ============================================================================
  */
+function normalizeAdminBook(book) {
+  if (!book) return null;
+  const authorsArr = Array.isArray(book.authors)
+    ? book.authors.map(a => (typeof a === 'string' ? a : a?.author_name)).filter(Boolean)
+    : [];
+  const categoriesArr = Array.isArray(book.categories)
+    ? book.categories.map(c => (typeof c === 'string' ? c : c?.category_name)).filter(Boolean)
+    : [];
+  const rawRating = book.rating != null
+    ? Number(book.rating)
+    : (book.average_rating != null
+        ? Number(book.average_rating)
+        : (book.google_average_rating != null ? Number(book.google_average_rating) : null));
+  const rawCount = book.ratings_count ?? book.reviews_count ?? book.google_ratings_count ?? 0;
+  const defaultCover = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?q=80&w=800&auto=format&fit=crop';
+
+  return {
+    ...book,
+    book_id: book.book_id ?? null,
+    api_book_id: book.api_book_id || (book.book_id ? String(book.book_id) : ''),
+    title: book.title || '',
+    authors: authorsArr,
+    categories: categoriesArr,
+    publisher: book.publisher ?? '',
+    published_date: book.published_date ?? '',
+    cover_image: book.cover_image ?? '',
+    coverImage: book.cover_image || defaultCover,
+    description: book.description ?? '',
+    rating: rawRating != null ? Number(rawRating.toFixed(1)) : null,
+    ratings_count: rawCount
+  };
+}
+
 export const booksApi = {
+  /**
+   * GET /api/books (strict, tanpa fallback mock — untuk halaman Admin)
+   */
+  async getBooksStrict({ page = 1, limit = 50, category = null, sort = 'newest' } = {}) {
+    const params = new URLSearchParams();
+    if (page) params.set('page', page);
+    if (limit) params.set('limit', limit);
+    if (category && category !== 'all') params.set('category', category);
+    if (sort) params.set('sort', sort);
+
+    const data = await request(`/books?${params.toString()}`);
+    return {
+      page: data.page || page,
+      limit: data.limit || limit,
+      books: (data.books || []).map(normalizeAdminBook)
+    };
+  },
+
+  /**
+   * GET /api/books/:apiBookId (strict, tanpa fallback mock — untuk halaman Admin)
+   */
+  async getBookDetailStrict(apiBookId) {
+    const data = await request(`/books/${encodeURIComponent(apiBookId)}`);
+    return normalizeAdminBook(data);
+  },
+
+  /**
+   * POST /api/books (admin)
+   */
+  async createBook(payload) {
+    const data = await request('/books', {
+      method: 'POST',
+      body: payload
+    });
+    return normalizeAdminBook(data);
+  },
+
+  /**
+   * PUT /api/books/:id (admin)
+   */
+  async updateBook(bookId, payload) {
+    const data = await request(`/books/${bookId}`, {
+      method: 'PUT',
+      body: payload
+    });
+    return normalizeAdminBook(data);
+  },
+
+  /**
+   * DELETE /api/books/:id (admin)
+   */
+  async deleteBook(bookId) {
+    return await request(`/books/${bookId}`, {
+      method: 'DELETE'
+    });
+  },
   /**
    * GET /api/books
    * Query params: page, limit, category (slug), sort ('newest'|'rating'|'title')
@@ -454,6 +543,22 @@ export const booksApi = {
  */
 export const categoriesApi = {
   /**
+   * GET /api/categories (strict, tanpa fallback mock — untuk halaman Admin)
+   */
+  async getCategoriesStrict() {
+    const categories = await request('/categories');
+    return Array.isArray(categories)
+      ? categories.map(c => ({
+          id: c.slug,
+          slug: c.slug,
+          category_id: c.category_id,
+          category_name: c.category_name,
+          label: c.category_name,
+          books_count: c.books_count || 0
+        }))
+      : [];
+  },
+  /**
    * GET /api/categories
    * Tepat 7 kategori tetap
    */
@@ -486,7 +591,58 @@ export const categoriesApi = {
  * 4. Penulis API
  * ============================================================================
  */
+function normalizeAdminAuthor(author) {
+  if (!author) return null;
+  return {
+    ...author,
+    author_id: author.author_id,
+    author_name: author.author_name || '',
+    name: author.author_name || '',
+    biography: author.biography ?? '',
+    books_count: author.books_count ?? 0
+  };
+}
+
 export const authorsApi = {
+  /**
+   * GET /api/authors?q=... (strict, tanpa fallback mock — untuk halaman Admin)
+   */
+  async getAuthorsStrict(query = '') {
+    const qParam = query ? `?q=${encodeURIComponent(query)}` : '';
+    const authors = await request(`/authors${qParam}`);
+    return Array.isArray(authors) ? authors.map(normalizeAdminAuthor) : [];
+  },
+
+  /**
+   * POST /api/authors (admin)
+   */
+  async createAuthor({ author_name, biography }) {
+    const data = await request('/authors', {
+      method: 'POST',
+      body: { author_name, biography }
+    });
+    return normalizeAdminAuthor(data);
+  },
+
+  /**
+   * PUT /api/authors/:id (admin)
+   */
+  async updateAuthor(authorId, { author_name, biography }) {
+    const data = await request(`/authors/${authorId}`, {
+      method: 'PUT',
+      body: { author_name, biography }
+    });
+    return normalizeAdminAuthor(data);
+  },
+
+  /**
+   * DELETE /api/authors/:id (admin)
+   */
+  async deleteAuthor(authorId) {
+    return await request(`/authors/${authorId}`, {
+      method: 'DELETE'
+    });
+  },
   /**
    * GET /api/authors?q=...
    */
