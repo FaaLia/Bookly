@@ -214,7 +214,7 @@ export default function AuthorsDirectoryPage({ onNavigateHome, onNavigateAuthorD
             Daftar Penulis Terkurasi ({filteredAuthors.length})
           </h2>
           <span className="text-xs text-[#737973]">
-            Klik untuk melihat biografi, karya terbit, &amp; ulasan lengkap
+            Pilih untuk melihat biografi, karya terbit, &amp; ulasan lengkap
           </span>
         </div>
 
