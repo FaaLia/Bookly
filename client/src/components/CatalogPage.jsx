@@ -1,67 +1,37 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useEffect } from 'react'
 import { booksApi, categoriesApi } from '../services/api'
 import {
-  SlidersHorizontal,
   Check,
   ChevronDown,
   LayoutGrid,
   List,
   ChevronLeft,
   ChevronRight,
-  ArrowRight,
   BookOpen
 } from 'lucide-react'
-import { CATALOG_BOOKS } from '../data/mockData'
 
-const QUICK_CATEGORIES = [
-  { id: 'all', label: 'Semua' },
-  { id: 'literary-fiction', label: 'Fiksi Sastra' },
-  { id: 'non-fiction', label: 'Non-Fiksi' },
-  { id: 'philosophy', label: 'Filsafat' },
-  { id: 'nature-science', label: 'Sains & Alam' },
-  { id: 'art-design', label: 'Seni & Desain' },
-  { id: 'poetry', label: 'Puisi' },
-  { id: 'history', label: 'Sejarah' }
-]
-
-const GENRE_CHECKBOXES = [
-  { id: 'fiction', label: 'Fiksi Sastra', count: 42 },
-  { id: 'philosophy', label: 'Filsafat & Esai', count: 28 },
-  { id: 'classics', label: 'Sastra Klasik', count: 19 },
-  { id: 'poetry', label: 'Puisi & Syair', count: 15 },
-  { id: 'science', label: 'Sains & Humaniora', count: 24 }
-]
-
-const RATING_OPTIONS = [
-  { id: '4.5', label: '4.5 ke atas', count: 34, minRating: 4.5 },
-  { id: '4.0', label: '4.0 ke atas', count: 58, minRating: 4.0 }
-]
-
-const ERA_OPTIONS = [
-  { id: 'all', label: 'Semua Era', count: null },
-  { id: 'klasik', label: 'Klasik (Pra-1950)', count: 18 },
-  { id: 'modernis', label: 'Modernis (1950-1999)', count: 31 },
-  { id: 'kontemporer', label: 'Kontemporer (2000+)', count: 47 }
-]
-
-const FORMAT_OPTIONS = [
-  { id: 'all', label: 'Semua' },
-  { id: 'Hardcover', label: 'Hardcover' },
-  { id: 'Paperback', label: 'Paperback' }
-]
-
-const THICKNESS_OPTIONS = [
-  { id: 'Tipis', label: 'Tipis' },
-  { id: 'Sedang', label: 'Sedang' },
-  { id: 'Tebal', label: 'Tebal' }
-]
-
+// Opsi urutan sesuai instruksi server/API.md:
+// "Kurasi Terbaik" -> sort=rating, "Terbaru" -> sort=newest, "Judul (A-Z)" -> sort=title
 const SORT_OPTIONS = [
-  { id: 'curated', label: 'Kurasi Terbaik' },
-  { id: 'rating-desc', label: 'Rating Tertinggi' },
-  { id: 'reviews-desc', label: 'Paling Populer' },
-  { id: 'title-asc', label: 'Judul (A-Z)' }
+  { id: 'rating', label: 'Kurasi Terbaik' },
+  { id: 'newest', label: 'Terbaru' },
+  { id: 'title', label: 'Judul (A-Z)' }
 ]
+
+// Fallback kategori default jika API sedang offline
+const FALLBACK_CATEGORIES = [
+  { slug: 'all', category_name: 'Semua' },
+  { slug: 'literary-fiction', category_name: 'Fiksi Sastra' },
+  { slug: 'non-fiction', category_name: 'Non-Fiksi' },
+  { slug: 'philosophy', category_name: 'Filsafat & Esai' },
+  { slug: 'art-design', category_name: 'Seni & Desain' },
+  { slug: 'poetry', category_name: 'Puisi' },
+  { slug: 'nature-science', category_name: 'Sains & Alam' },
+  { slug: 'history', category_name: 'Sejarah' }
+]
+
+// Gambar sampul cadangan elegan bila cover_image bernilai null dari API
+const DEFAULT_COVER_PLACEHOLDER = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?q=80&w=800&auto=format&fit=crop'
 
 export default function CatalogPage({
   onNavigateHome,
@@ -69,14 +39,9 @@ export default function CatalogPage({
   onNavigateAuthor,
   initialCategory = 'all'
 }) {
-  // State for filters
+  // State kategori pill & pengurutan
   const [selectedQuickCategory, setSelectedQuickCategory] = useState(initialCategory)
-  const [selectedGenres, setSelectedGenres] = useState(['fiction', 'philosophy', 'classics'])
-  const [selectedRating, setSelectedRating] = useState('4.5')
-  const [selectedEra, setSelectedEra] = useState('all')
-  const [selectedFormat, setSelectedFormat] = useState('all')
-  const [selectedThickness, setSelectedThickness] = useState('Sedang')
-  const [sortBy, setSortBy] = useState('curated')
+  const [sortBy, setSortBy] = useState('rating') // default: 'rating' (Kurasi Terbaik)
   const [sortDropdownOpen, setSortDropdownOpen] = useState(false)
   const [viewMode, setViewMode] = useState('grid') // 'grid' | 'list'
   const [currentPage, setCurrentPage] = useState(1)
@@ -93,90 +58,107 @@ export default function CatalogPage({
     }
   }, [])
 
-  // Reset filters to default state matching Figma spec
-  const handleResetFilters = () => {
-    setSelectedQuickCategory('all')
-    setSelectedGenres(['fiction', 'philosophy', 'classics'])
-    setSelectedRating('4.5')
-    setSelectedEra('all')
-    setSelectedFormat('all')
-    setSelectedThickness('Sedang')
-    setSortBy('curated')
-    setCurrentPage(1)
+  // State data murni dari API (tanpa CATALOG_BOOKS mock)
+  const [categoriesList, setCategoriesList] = useState([])
+  const [apiBooks, setApiBooks] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [errorMessage, setErrorMessage] = useState('')
+
+  // 1. Ambil 7 kategori tetap dari GET /api/categories
+  useEffect(() => {
+    let isMounted = true
+    categoriesApi.getCategories().then((cats) => {
+      if (isMounted && Array.isArray(cats) && cats.length > 0) {
+        setCategoriesList(cats)
+      } else if (isMounted) {
+        setCategoriesList(FALLBACK_CATEGORIES)
+      }
+    }).catch((err) => {
+      console.warn('Gagal memuat kategori dari API, menggunakan fallback:', err)
+      if (isMounted) {
+        setCategoriesList(FALLBACK_CATEGORIES)
+      }
+    })
+    return () => { isMounted = false }
+  }, [])
+
+  // 2. Ambil daftar buku dari GET /api/books
+  // Klik pill -> kirim slug-nya sebagai ?category= ('all' = jangan kirim parameter category)
+  // Urutan: "Kurasi Terbaik" -> sort=rating, "Terbaru" -> sort=newest, "Judul (A-Z)" -> sort=title
+  useEffect(() => {
+    let isMounted = true
+    setIsLoading(true)
+    setErrorMessage('')
+
+    const categoryParam = selectedQuickCategory && selectedQuickCategory !== 'all'
+      ? selectedQuickCategory
+      : undefined
+
+    booksApi.getBooks({
+      category: categoryParam,
+      sort: sortBy,
+      page: currentPage,
+      limit: 20
+    }).then((res) => {
+      if (isMounted) {
+        if (res && Array.isArray(res.books)) {
+          setApiBooks(res.books)
+        } else {
+          setApiBooks([])
+        }
+        setIsLoading(false)
+      }
+    }).catch((err) => {
+      console.warn('Gagal memuat buku dari API:', err)
+      if (isMounted) {
+        setApiBooks([])
+        setErrorMessage(err.message || 'Gagal memuat koleksi buku dari server.')
+        setIsLoading(false)
+      }
+    })
+
+    return () => { isMounted = false }
+  }, [selectedQuickCategory, sortBy, currentPage])
+
+  // Helper tampilan nama penulis dari array authors
+  const renderAuthors = (book) => {
+    if (Array.isArray(book.authors) && book.authors.length > 0) {
+      return book.authors.join(', ')
+    }
+    return book.author || 'Penulis Tidak Diketahui'
   }
 
-  // Toggle genre checkbox
-  const handleToggleGenre = (genreId) => {
-    setSelectedGenres((prev) =>
-      prev.includes(genreId) ? prev.filter((id) => id !== genreId) : [...prev, genreId]
-    )
+  // Helper tampilan kategori dari array categories
+  const renderCategory = (book) => {
+    if (Array.isArray(book.categories) && book.categories.length > 0) {
+      return book.categories[0]
+    }
+    return book.category || 'Koleksi Sastra'
   }
 
-  // Filtered & Sorted books
-  const filteredBooks = useMemo(() => {
-    let result = [...CATALOG_BOOKS]
-
-    // Quick category filter
-    if (selectedQuickCategory !== 'all') {
-      result = result.filter(
-        (b) =>
-          b.category === selectedQuickCategory ||
-          (selectedQuickCategory === 'literary-fiction' && b.category === 'literary-fiction') ||
-          (selectedQuickCategory === 'philosophy' && (b.category === 'philosophy' || b.category === 'non-fiction'))
-      )
+  // Helper slug penulis untuk navigasi profil penulis
+  const getAuthorSlug = (book) => {
+    if (Array.isArray(book.authors) && book.authors[0]) {
+      return book.authors[0].toLowerCase().trim().replace(/[^a-z0-9]+/g, '-')
     }
+    if (book.authorId) return book.authorId
+    if (book.author) return book.author.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-')
+    return 'julian-cross'
+  }
 
-    // Genre filter (only apply if some are selected)
-    if (selectedGenres.length > 0 && selectedGenres.length < GENRE_CHECKBOXES.length) {
-      result = result.filter((b) => selectedGenres.includes(b.genreKey))
-    }
-
-    // Rating filter
-    if (selectedRating) {
-      const min = parseFloat(selectedRating)
-      result = result.filter((b) => b.rating >= min)
-    }
-
-    // Era filter
-    if (selectedEra !== 'all') {
-      result = result.filter((b) => b.era === selectedEra)
-    }
-
-    // Format filter
-    if (selectedFormat !== 'all') {
-      result = result.filter((b) => b.format === selectedFormat)
-    }
-
-    // Thickness filter
-    if (selectedThickness) {
-      result = result.filter((b) => b.thickness === selectedThickness)
-    }
-
-    // Sorting
-    if (sortBy === 'rating-desc') {
-      result.sort((a, b) => b.rating - a.rating)
-    } else if (sortBy === 'title-asc') {
-      result.sort((a, b) => a.title.localeCompare(b.title))
-    }
-
-    // Fallback: if user filtered everything out, show catalog items to preserve display
-    return result.length > 0 ? result : CATALOG_BOOKS
-  }, [
-    selectedQuickCategory,
-    selectedGenres,
-    selectedRating,
-    selectedEra,
-    selectedFormat,
-    selectedThickness,
-    sortBy
-  ])
+  // Daftar kategori untuk pill: pastikan item 'all' ada di paling depan
+  const displayCategories = categoriesList.length > 0 ? categoriesList : FALLBACK_CATEGORIES
+  const hasAll = displayCategories.some(c => (c.slug || c.id) === 'all')
+  const finalCategories = hasAll
+    ? displayCategories
+    : [{ slug: 'all', category_name: 'Semua', label: 'Semua' }, ...displayCategories]
 
   return (
     <div className="w-full bg-[#FAF7F2] text-[#2E2722] min-h-screen">
       <main className="max-w-[1280px] mx-auto flex flex-col items-center pb-20">
         
         {/* ========================================================================= */}
-        {/* SECTION 2: HEADER KATALOG & FILTER KATEGORI PILL                          */}
+        {/* SECTION: HEADER KATALOG & FILTER KATEGORI PILL                            */}
         {/* ========================================================================= */}
         <section className="w-full px-6 py-10 pb-8 flex flex-col items-start gap-7 max-w-[1280px]">
           {/* Header Title & Subtitle */}
@@ -190,26 +172,32 @@ export default function CatalogPage({
             </h1>
 
             <p className="font-sans font-normal text-[15px] sm:text-[16px] leading-[26px] text-[#666259]">
-              Telusuri kurasi karya sastra terpilih, kumpulan esai kontemplatif, dan mahakarya pemikiran yang abadi.
+              Telusuri kurasi karya sastra terpilih, kumpulan esai kontemplatif, dan mahakarya pemikiran yang abadi langsung dari koleksi Bookly.
             </p>
           </div>
 
-          {/* Pill Filter Cepat Sesuai Gambar Referensi */}
+          {/* Pill Filter Kategori dari API */}
           <div className="w-full flex flex-row flex-wrap items-center gap-2.5 pt-1">
-            {(categoriesList.length > 0 ? categoriesList : QUICK_CATEGORIES).map((cat) => {
-              const isActive = selectedQuickCategory === cat.id
+            {finalCategories.map((cat) => {
+              const catSlug = cat.slug || cat.id || 'all'
+              const catLabel = cat.category_name || cat.label || 'Kategori'
+              const isActive = selectedQuickCategory === catSlug
+
               return (
                 <button
-                  key={cat.id}
+                  key={catSlug}
                   type="button"
-                  onClick={() => setSelectedQuickCategory(cat.id)}
+                  onClick={() => {
+                    setSelectedQuickCategory(catSlug)
+                    setCurrentPage(1) // reset ke halaman 1 saat ganti kategori
+                  }}
                   className={`h-7 px-4 py-1.5 rounded-full font-sans text-[12px] leading-4 font-medium transition-all cursor-pointer flex items-center justify-center ${
                     isActive
                       ? 'bg-[#483E37] text-white shadow-[0px_1px_2px_rgba(0,0,0,0.05)]'
                       : 'bg-[#EEE9E0] text-[#3D3A35] hover:bg-[#E5DFD4]'
                   }`}
                 >
-                  {cat.label}
+                  {catLabel}
                 </button>
               )
             })}
@@ -217,230 +205,30 @@ export default function CatalogPage({
         </section>
 
         {/* ========================================================================= */}
-        {/* SECTION 3: STRUKTUR KATALOG (2-KOLOM: SIDEBAR FILTER & BOOK GRID)          */}
+        {/* SECTION: STRUKTUR KATALOG & GRID BUKU                                     */}
+        {/* Catatan: Daftar centang genre, format, ketebalan, taraf kurasi, dan era     */}
+        {/* telah dihapus/disembunyikan sesuai instruksi spesifikasi database API.     */}
         {/* ========================================================================= */}
-        <section className="w-full px-6 flex flex-col lg:flex-row items-start gap-8 max-w-[1280px]">
+        <section className="w-full px-6 flex flex-col items-start gap-6 max-w-[1280px]">
           
-          {/* ----------------------------------------------------------------------- */}
-          {/* ASIDE - Kolom Kiri: Sidebar Filter Rapi & Minimalis                      */}
-          {/* ----------------------------------------------------------------------- */}
-          <aside className="w-full lg:w-[288px] flex-shrink-0 bg-[#FBF9F5] border border-[#E8E2D8] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] rounded-[12px] p-6 flex flex-col gap-6">
-            
-            {/* Sidebar Header: Filter Title & Reset */}
-            <div className="w-full border-b border-[#ECE7DF] pb-3 flex flex-row justify-between items-center">
-              <div className="flex flex-row items-center gap-2">
-                <SlidersHorizontal className="w-[15px] h-[15px] text-[#483E37]" />
-                <h2 className="font-serif font-medium text-[18px] leading-7 text-[#2E2722]">
-                  Filter
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="font-sans font-normal text-[12px] leading-4 text-[#736E65] underline hover:text-[#2E2722] transition-colors cursor-pointer"
-              >
-                Reset
-              </button>
-            </div>
-
-            {/* Filter 1: Genre & Tradisi */}
-            <div className="w-full flex flex-col gap-3">
-              <span className="font-sans font-semibold text-[12px] leading-4 tracking-[0.6px] uppercase text-[#736E65]">
-                Genre &amp; Tradisi
-              </span>
-
-              <div className="flex flex-col gap-2">
-                {GENRE_CHECKBOXES.map((item) => {
-                  const isChecked = selectedGenres.includes(item.id)
-                  return (
-                    <label
-                      key={item.id}
-                      onClick={() => handleToggleGenre(item.id)}
-                      className="flex flex-row justify-between items-center cursor-pointer select-none py-0.5 group"
-                    >
-                      <div className="flex flex-row items-center gap-2.5">
-                        <div
-                          className={`w-[18px] h-[18px] rounded flex items-center justify-center transition-colors ${
-                            isChecked
-                              ? 'bg-[#483E37] text-white'
-                              : 'bg-white border border-[#CEC6B8] group-hover:border-[#483E37]'
-                          }`}
-                        >
-                          {isChecked && <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />}
-                        </div>
-                        <span className="font-sans text-[14px] leading-5 text-[#38342E]">
-                          {item.label}
-                        </span>
-                      </div>
-                      <span className="font-sans text-[12px] leading-4 text-[#8C867C]">
-                        {item.count}
-                      </span>
-                    </label>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Filter 2: Taraf Kurasi (Rating) */}
-            <div className="w-full border-t border-[#ECE7DF] pt-3 flex flex-col gap-3">
-              <span className="font-sans font-semibold text-[12px] leading-4 tracking-[0.6px] uppercase text-[#736E65]">
-                Taraf Kurasi
-              </span>
-
-              <div className="flex flex-col gap-1.5">
-                {RATING_OPTIONS.map((item) => {
-                  const isSelected = selectedRating === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelectedRating(item.id)}
-                      className={`w-full h-8 px-2 rounded-lg flex flex-row justify-between items-center transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#EEE9E0]/80'
-                          : 'hover:bg-[#EEE9E0]/40'
-                      }`}
-                    >
-                      <div className="flex flex-row items-center gap-1.5">
-                        <span
-                          className={`font-sans text-[12px] leading-4 ${
-                            isSelected
-                              ? 'font-medium text-[#2E2722]'
-                              : 'font-normal text-[#524E47]'
-                          }`}
-                        >
-                          {item.label}
-                        </span>
-                      </div>
-                      <span
-                        className={`font-sans text-[12px] leading-4 ${
-                          isSelected ? 'text-[#736E65]' : 'text-[#8C867C]'
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Filter 3: Era Penerbitan */}
-            <div className="w-full border-t border-[#ECE7DF] pt-3 flex flex-col gap-3">
-              <span className="font-sans font-semibold text-[12px] leading-4 tracking-[0.6px] uppercase text-[#736E65]">
-                Era Penerbitan
-              </span>
-
-              <div className="flex flex-col gap-1.5">
-                {ERA_OPTIONS.map((item) => {
-                  const isSelected = selectedEra === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelectedEra(item.id)}
-                      className={`w-full h-7 px-3 rounded-lg flex flex-row justify-between items-center transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#483E37] text-white'
-                          : 'text-[#38342E] hover:bg-[#EEE9E0]/50'
-                      }`}
-                    >
-                      <span
-                        className={`font-sans text-[12px] leading-4 ${
-                          isSelected ? 'font-medium text-white' : 'font-normal text-[#38342E]'
-                        }`}
-                      >
-                        {item.label}
-                      </span>
-                      {isSelected ? (
-                        <Check className="w-3 h-3 text-white stroke-[2.5]" />
-                      ) : (
-                        <span className="font-sans text-[12px] leading-4 text-[#8C867C]">
-                          {item.count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Filter 4: Format Penjilidan */}
-            <div className="w-full border-t border-[#ECE7DF] pt-3 flex flex-col gap-3">
-              <span className="font-sans font-semibold text-[12px] leading-4 tracking-[0.6px] uppercase text-[#736E65]">
-                Format Penjilidan
-              </span>
-
-              <div className="flex flex-row flex-wrap gap-2">
-                {FORMAT_OPTIONS.map((item) => {
-                  const isSelected = selectedFormat === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelectedFormat(item.id)}
-                      className={`h-7 px-3 rounded-lg font-sans text-[12px] leading-4 transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#483E37] text-white font-medium'
-                          : 'bg-[#EEE9E0] text-[#38342E] font-normal hover:bg-[#E5DFD4]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Filter 5: Ketebalan Buku */}
-            <div className="w-full border-t border-[#ECE7DF] pt-3 flex flex-col gap-3">
-              <span className="font-sans font-semibold text-[12px] leading-4 tracking-[0.6px] uppercase text-[#736E65]">
-                Ketebalan Buku
-              </span>
-
-              <div className="w-full flex flex-row gap-1.5">
-                {THICKNESS_OPTIONS.map((item) => {
-                  const isSelected = selectedThickness === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setSelectedThickness(item.id)}
-                      className={`flex-1 h-7 rounded-lg font-sans text-[12px] leading-4 transition-colors cursor-pointer text-center ${
-                        isSelected
-                          ? 'bg-[#483E37] text-white font-medium'
-                          : 'bg-[#EEE9E0] text-[#38342E] font-normal hover:bg-[#E5DFD4]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-          </aside>
-
-          {/* ----------------------------------------------------------------------- */}
-          {/* KOLOM KANAN: Header Grid, Buku-Buku, & Paginasi                          */}
-          {/* ----------------------------------------------------------------------- */}
-          <div className="w-full lg:w-[912px] flex-1 flex flex-col">
+          {/* Kolom Buku Penuh (Clean & Focus) */}
+          <div className="w-full flex-1 flex flex-col">
             
             {/* Bar Informasi & Pengurutan */}
             <div className="w-full bg-[#FBF9F5] border border-[#E8E2D8] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] rounded-[12px] px-5 py-3 mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               {/* Left text */}
               <div className="flex flex-row items-center gap-2">
                 <h3 className="font-serif font-medium text-[18px] leading-7 text-[#2E2722]">
-                  Menampilkan Buku
+                  Koleksi Buku
                 </h3>
                 <span className="font-sans text-[12px] leading-4 text-[#8C867C]">
-                  1 - {filteredBooks.length} dari 96 buku
+                  {isLoading ? 'Memuat...' : `Menampilkan ${apiBooks.length} buku`}
                 </span>
               </div>
 
               {/* Right controls */}
               <div className="flex flex-row items-center gap-4">
-                {/* Sort dropdown */}
+                {/* Sort dropdown: Kurasi Terbaik (rating), Terbaru (newest), Judul A-Z (title) */}
                 <div className="flex flex-row items-center gap-2">
                   <span className="font-sans text-[12px] leading-4 text-[#736E65]">
                     Urutkan:
@@ -458,7 +246,7 @@ export default function CatalogPage({
                     </button>
 
                     {sortDropdownOpen && (
-                      <div className="absolute right-0 mt-1 w-40 bg-white border border-[#E8E2D8] rounded-lg shadow-md py-1 z-30">
+                      <div className="absolute right-0 mt-1 w-44 bg-white border border-[#E8E2D8] rounded-lg shadow-md py-1 z-30">
                         {SORT_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
@@ -466,6 +254,7 @@ export default function CatalogPage({
                             onClick={() => {
                               setSortBy(opt.id)
                               setSortDropdownOpen(false)
+                              setCurrentPage(1)
                             }}
                             className={`w-full px-3 py-1.5 text-left text-xs transition-colors flex items-center justify-between ${
                               sortBy === opt.id
@@ -512,200 +301,254 @@ export default function CatalogPage({
               </div>
             </div>
 
-            {/* Grid Kartu Buku */}
-            {viewMode === 'grid' ? (
+            {/* Loading Indicator */}
+            {isLoading ? (
+              <div className="w-full py-24 flex flex-col items-center justify-center gap-3">
+                <div className="w-8 h-8 border-2 border-[#483E37] border-t-transparent rounded-full animate-spin" />
+                <p className="font-serif text-[#666259] text-base italic">
+                  Mengambil arsip kurasi buku dari koleksi...
+                </p>
+              </div>
+            ) : errorMessage ? (
+              <div className="w-full py-16 bg-[#FBF9F5] border border-[#E8E2D8] rounded-[12px] p-8 text-center flex flex-col items-center gap-3">
+                <BookOpen className="w-10 h-10 text-[#8C867C]" />
+                <h4 className="font-serif text-lg font-medium text-[#2E2722]">
+                  Belum dapat menghubungkan ke koleksi
+                </h4>
+                <p className="font-sans text-xs text-[#736E65] max-w-md">
+                  {errorMessage}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedQuickCategory('all')}
+                  className="mt-2 px-4 py-2 bg-[#483E37] text-white rounded-lg text-xs font-medium hover:bg-[#3D342E] transition-colors"
+                >
+                  Tampilkan Semua Kategori
+                </button>
+              </div>
+            ) : apiBooks.length === 0 ? (
+              /* Empty state jika tidak ada buku di kategori yang dipilih */
+              <div className="w-full py-16 bg-[#FBF9F5] border border-[#E8E2D8] rounded-[12px] p-8 text-center flex flex-col items-center gap-3">
+                <BookOpen className="w-10 h-10 text-[#8C867C]" />
+                <h4 className="font-serif text-lg font-medium text-[#2E2722]">
+                  Belum ada buku untuk kategori ini
+                </h4>
+                <p className="font-sans text-xs text-[#736E65] max-w-md">
+                  Koleksi untuk kategori yang Anda pilih sedang dalam proses kurasi editorial. Silakan telusuri kategori lainnya.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedQuickCategory('all')}
+                  className="mt-2 px-4 py-2 bg-[#483E37] text-white rounded-lg text-xs font-medium hover:bg-[#3D342E] transition-colors"
+                >
+                  Kembali ke Semua Buku
+                </button>
+              </div>
+            ) : viewMode === 'grid' ? (
+              /* Grid Kartu Buku (Responsif 1/2/4 Kolom) */
               <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[22px]">
-                {filteredBooks.map((book) => (
-                  <article
-                    key={book.id}
-                    onClick={() => onNavigateBookDetail && onNavigateBookDetail(book.id)}
-                    className="box-border bg-[#FBF9F5] border border-[#E8E2D8] rounded-[12px] overflow-hidden flex flex-col group cursor-pointer transition-all duration-300 hover:shadow-md hover:-translate-y-1 h-[396.75px]"
-                  >
-                    {/* Background Book Cover Preview */}
-                    <div className="w-full bg-[#ECE7DF] p-4 h-[263.75px] flex items-center justify-center relative overflow-hidden flex-shrink-0">
-                      <img
-                        src={book.coverImage}
-                        alt={book.title}
-                        className="w-[179px] h-[231.75px] object-cover rounded shadow-[0px_1px_2px_rgba(0,0,0,0.05)] transition-transform duration-500 group-hover:scale-102"
-                      />
-                    </div>
+                {apiBooks.map((book) => {
+                  const bookKey = book.api_book_id || (book.book_id ? String(book.book_id) : book.id)
+                  const coverSrc = book.cover_image || book.coverImage || DEFAULT_COVER_PLACEHOLDER
+                  const authorName = renderAuthors(book)
+                  const authorSlug = getAuthorSlug(book)
 
-                    {/* Book Information */}
-                    <div className="p-4 flex-1 flex flex-col justify-between">
-                      {/* Title & Author */}
-                      <div className="flex flex-col gap-0.5">
-                        <h3 className="font-serif font-semibold text-[16px] leading-[22px] text-[#2E2722] line-clamp-2 group-hover:text-[#3D342E] transition-colors">
-                          {book.title}
-                        </h3>
-                        <p 
-                          onClick={(e) => {
-                            if (book.authorId && onNavigateAuthor) {
-                              e.stopPropagation()
-                              onNavigateAuthor(book.authorId)
-                            }
+                  return (
+                    <article
+                      key={bookKey}
+                      onClick={() => onNavigateBookDetail && onNavigateBookDetail(bookKey)}
+                      className="box-border bg-[#FBF9F5] border border-[#E8E2D8] rounded-[12px] overflow-hidden flex flex-col group cursor-pointer transition-all duration-300 hover:shadow-md hover:-translate-y-1 h-[396.75px]"
+                    >
+                      {/* Background Book Cover Preview */}
+                      <div className="w-full bg-[#ECE7DF] p-4 h-[263.75px] flex items-center justify-center relative overflow-hidden flex-shrink-0">
+                        <img
+                          src={coverSrc}
+                          alt={book.title || 'Sampul Buku'}
+                          className="w-[179px] h-[231.75px] object-cover rounded shadow-[0px_1px_2px_rgba(0,0,0,0.05)] transition-transform duration-500 group-hover:scale-102"
+                          onError={(e) => {
+                            e.currentTarget.src = DEFAULT_COVER_PLACEHOLDER
                           }}
-                          className="font-sans font-normal text-[12px] leading-4 text-[#736E65] hover:underline"
-                        >
-                          {book.author}
-                        </p>
+                        />
                       </div>
 
-                      {/* Divider & Rating info */}
-                      <div className="border-t border-[#F0ECE4] pt-2 mt-auto flex flex-row justify-between items-center">
-                        <div className="flex flex-row items-center gap-1">
-                          <span className="font-sans font-medium text-[12px] leading-4 text-[#2E2722]">
-                            Rating {book.rating}
+                      {/* Book Information */}
+                      <div className="p-4 flex-1 flex flex-col justify-between">
+                        {/* Title & Author */}
+                        <div className="flex flex-col gap-0.5">
+                          <h3 className="font-serif font-semibold text-[16px] leading-[22px] text-[#2E2722] line-clamp-2 group-hover:text-[#3D342E] transition-colors">
+                            {book.title || 'Tanpa Judul'}
+                          </h3>
+                          <p 
+                            onClick={(e) => {
+                              if (onNavigateAuthor) {
+                                e.stopPropagation()
+                                onNavigateAuthor(authorSlug)
+                              }
+                            }}
+                            className="font-sans font-normal text-[12px] leading-4 text-[#736E65] hover:underline"
+                          >
+                            {authorName}
+                          </p>
+                        </div>
+
+                        {/* Divider & Rating info */}
+                        <div className="border-t border-[#F0ECE4] pt-2 mt-auto flex flex-row justify-between items-center text-xs">
+                          <span className="font-sans font-medium text-[#2E2722]">
+                            {book.rating != null
+                              ? `Rating ${Number(book.rating).toFixed(1)}`
+                              : <span className="text-[#8C867C] font-normal">Belum ada rating</span>
+                            }
+                          </span>
+                          <span className="font-sans font-normal text-[#8C867C]">
+                            {(book.reviews_count || book.ratings_count)
+                              ? `${book.reviews_count || book.ratings_count} ulasan`
+                              : ''
+                            }
                           </span>
                         </div>
-                        <span className="font-sans font-normal text-[12px] leading-4 text-[#8C867C]">
-                          {book.reviewsCount}
-                        </span>
                       </div>
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  )
+                })}
               </div>
             ) : (
-              /* List View fallback */
+              /* List View Kartu Buku */
               <div className="w-full flex flex-col gap-4">
-                {filteredBooks.map((book) => (
-                  <article
-                    key={book.id}
-                    onClick={() => onNavigateBookDetail && onNavigateBookDetail(book.id)}
-                    className="box-border bg-[#FBF9F5] border border-[#E8E2D8] rounded-[12px] overflow-hidden flex flex-row group cursor-pointer transition-all duration-300 hover:shadow-md p-4 gap-6 items-center"
-                  >
-                    <div className="w-24 h-32 bg-[#ECE7DF] rounded-md p-2 flex items-center justify-center flex-shrink-0">
-                      <img
-                        src={book.coverImage}
-                        alt={book.title}
-                        className="w-full h-full object-cover rounded shadow-xs"
-                      />
-                    </div>
+                {apiBooks.map((book) => {
+                  const bookKey = book.api_book_id || (book.book_id ? String(book.book_id) : book.id)
+                  const coverSrc = book.cover_image || book.coverImage || DEFAULT_COVER_PLACEHOLDER
+                  const authorName = renderAuthors(book)
+                  const categoryName = renderCategory(book)
+                  const authorSlug = getAuthorSlug(book)
+                  const year = book.published_date ? String(book.published_date).slice(0, 4) : ''
 
-                    <div className="flex-1 flex flex-col gap-1.5">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] uppercase tracking-wider font-semibold text-[#8C867C]">
-                          {book.categoryLabel || 'Fiksi Sastra'}
-                        </span>
-                        <span className="text-[11px] text-[#8C867C]">• {book.format}</span>
-                        <span className="text-[11px] text-[#8C867C]">• {book.pages} hlm</span>
+                  return (
+                    <article
+                      key={bookKey}
+                      onClick={() => onNavigateBookDetail && onNavigateBookDetail(bookKey)}
+                      className="box-border bg-[#FBF9F5] border border-[#E8E2D8] rounded-[12px] overflow-hidden flex flex-row group cursor-pointer transition-all duration-300 hover:shadow-md p-4 gap-6 items-center"
+                    >
+                      <div className="w-24 h-32 bg-[#ECE7DF] rounded-md p-2 flex items-center justify-center flex-shrink-0">
+                        <img
+                          src={coverSrc}
+                          alt={book.title || 'Sampul Buku'}
+                          className="w-full h-full object-cover rounded shadow-xs"
+                          onError={(e) => {
+                            e.currentTarget.src = DEFAULT_COVER_PLACEHOLDER
+                          }}
+                        />
                       </div>
 
-                      <h3 className="font-serif font-semibold text-lg text-[#2E2722] group-hover:text-[#3D342E]">
-                        {book.title}
-                      </h3>
-                      <p className="font-sans text-xs text-[#736E65]">Oleh {book.author}</p>
-                      <p className="font-sans text-xs text-[#666259] line-clamp-2 mt-1">
-                        {book.description}
-                      </p>
-                    </div>
+                      <div className="flex-1 flex flex-col gap-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] uppercase tracking-wider font-semibold text-[#8C867C]">
+                            {categoryName}
+                          </span>
+                          {year && (
+                            <span className="text-[11px] text-[#8C867C]">• {year}</span>
+                          )}
+                        </div>
 
-                    <div className="flex flex-col items-end gap-2 pr-2">
-                      <div className="flex items-center gap-1">
+                        <h3 className="font-serif font-semibold text-lg text-[#2E2722] group-hover:text-[#3D342E]">
+                          {book.title || 'Tanpa Judul'}
+                        </h3>
+                        <p
+                          onClick={(e) => {
+                            if (onNavigateAuthor) {
+                              e.stopPropagation()
+                              onNavigateAuthor(authorSlug)
+                            }
+                          }}
+                          className="font-sans text-xs text-[#736E65] hover:underline"
+                        >
+                          Oleh {authorName}
+                        </p>
+                        {book.description && (
+                          <p className="font-sans text-xs text-[#666259] line-clamp-2 mt-1">
+                            {book.description}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col items-end gap-2 pr-2">
                         <span className="font-sans font-medium text-sm text-[#2E2722]">
-                          Rating {book.rating}
+                          {book.rating != null
+                            ? `Rating ${Number(book.rating).toFixed(1)}`
+                            : <span className="text-[#8C867C] font-normal text-xs">Belum ada rating</span>
+                          }
                         </span>
+                        <span className="font-sans text-xs text-[#8C867C]">
+                          {(book.reviews_count || book.ratings_count)
+                            ? `${book.reviews_count || book.ratings_count} ulasan`
+                            : ''
+                          }
+                        </span>
+                        <button
+                          type="button"
+                          className="mt-2 text-xs font-medium text-[#2E2722] bg-[#EEE9E0] px-3 py-1.5 rounded-lg group-hover:bg-[#483E37] group-hover:text-white transition-colors"
+                        >
+                          Detail Buku
+                        </button>
                       </div>
-                      <span className="font-sans text-xs text-[#8C867C]">
-                        {book.reviewsCount} ulasan
-                      </span>
-                      <button
-                        type="button"
-                        className="mt-2 text-xs font-medium text-[#2E2722] bg-[#EEE9E0] px-3 py-1.5 rounded-lg group-hover:bg-[#483E37] group-hover:text-white transition-colors"
-                      >
-                        Detail Buku
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  )
+                })}
               </div>
             )}
 
             {/* Paginasi Minimalis Bersih */}
-            <div className="w-full mt-10 bg-[#FBF9F5] border border-[#E8E2D8] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] rounded-[12px] px-6 py-4 flex flex-col sm:flex-row justify-between items-center gap-4">
-              {/* Page buttons */}
-              <div className="flex flex-row items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Halaman sebelumnya"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="w-8 h-8 rounded-lg bg-[#EEE9E0] flex items-center justify-center text-[#736E65] hover:bg-[#E5DFD4] transition-colors cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+            {!isLoading && apiBooks.length > 0 && (
+              <div className="w-full mt-10 bg-[#FBF9F5] border border-[#E8E2D8] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] rounded-[12px] px-6 py-4 flex flex-col sm:flex-row justify-between items-center gap-4">
+                {/* Page navigation */}
+                <div className="flex flex-row items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Halaman sebelumnya"
+                    disabled={currentPage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                      currentPage <= 1
+                        ? 'opacity-40 cursor-not-allowed text-[#8C867C] bg-[#F2EDE4]'
+                        : 'bg-[#EEE9E0] text-[#736E65] hover:bg-[#E5DFD4]'
+                    }`}
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(1)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center font-sans text-[14px] leading-5 transition-colors cursor-pointer ${
-                    currentPage === 1
-                      ? 'bg-[#483E37] text-white font-medium'
-                      : 'text-[#524E47] hover:bg-[#EEE9E0]'
-                  }`}
-                >
-                  1
-                </button>
+                  <span className="px-3 font-sans text-[13px] text-[#524E47]">
+                    Halaman <strong className="text-[#2E2722]">{currentPage}</strong>
+                  </span>
 
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(2)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center font-sans text-[14px] leading-5 transition-colors cursor-pointer ${
-                    currentPage === 2
-                      ? 'bg-[#483E37] text-white font-medium'
-                      : 'text-[#524E47] hover:bg-[#EEE9E0]'
-                  }`}
-                >
-                  2
-                </button>
+                  <button
+                    type="button"
+                    aria-label="Halaman berikutnya"
+                    disabled={apiBooks.length < 20}
+                    onClick={() => setCurrentPage((p) => p + 1)}
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                      apiBooks.length < 20
+                        ? 'opacity-40 cursor-not-allowed text-[#8C867C] bg-[#F2EDE4]'
+                        : 'bg-[#EEE9E0] text-[#38342E] hover:bg-[#E5DFD4]'
+                    }`}
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(3)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center font-sans text-[14px] leading-5 transition-colors cursor-pointer ${
-                    currentPage === 3
-                      ? 'bg-[#483E37] text-white font-medium'
-                      : 'text-[#524E47] hover:bg-[#EEE9E0]'
-                  }`}
-                >
-                  3
-                </button>
-
-                <span className="px-2 font-sans text-[14px] text-[#8C867C]">...</span>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(12)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center font-sans text-[14px] leading-5 transition-colors cursor-pointer ${
-                    currentPage === 12
-                      ? 'bg-[#483E37] text-white font-medium'
-                      : 'text-[#524E47] hover:bg-[#EEE9E0]'
-                  }`}
-                >
-                  12
-                </button>
-
-                <button
-                  type="button"
-                  aria-label="Halaman berikutnya"
-                  onClick={() => setCurrentPage((p) => Math.min(12, p + 1))}
-                  className="w-8 h-8 rounded-lg bg-[#EEE9E0] flex items-center justify-center text-[#38342E] hover:bg-[#E5DFD4] transition-colors cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+                {/* Next Page shortcut button */}
+                {apiBooks.length >= 20 && (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => p + 1)}
+                    className="h-8 px-5 rounded-lg bg-[#EEE9E0] hover:bg-[#E5DFD4] transition-colors flex flex-row items-center gap-2 cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[#2E2722]" />
+                    <span className="font-sans font-medium text-[12px] leading-4 text-[#2E2722]">
+                      Halaman Selanjutnya
+                    </span>
+                  </button>
+                )}
               </div>
-
-              {/* Next Page / Load More button */}
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => (p < 12 ? p + 1 : 1))}
-                className="h-8 px-5 rounded-lg bg-[#EEE9E0] hover:bg-[#E5DFD4] transition-colors flex flex-row items-center gap-2 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-[#2E2722]" />
-                <span className="font-sans font-medium text-[12px] leading-4 text-[#2E2722]">
-                  Halaman Selanjutnya
-                </span>
-              </button>
-            </div>
+            )}
 
           </div>
 
@@ -714,7 +557,7 @@ export default function CatalogPage({
       </main>
 
       {/* ========================================================================= */}
-      {/* 4. FOOTER                                                                 */}
+      {/* FOOTER                                                                    */}
       {/* ========================================================================= */}
       <footer className="w-full bg-[#FAF7F2] border-t border-[#ECE7DF] py-8">
         <div className="max-w-[1280px] mx-auto px-6 flex flex-col sm:flex-row justify-between items-center gap-4">

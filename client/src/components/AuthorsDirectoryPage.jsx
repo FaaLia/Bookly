@@ -10,9 +10,59 @@ import {
 } from 'lucide-react'
 import { POPULAR_AUTHORS } from '../data/mockData'
 
+function normalizeDirectoryAuthor(author) {
+  const curatedAuthor = POPULAR_AUTHORS.find(
+    (curated) =>
+      curated.id === author.id ||
+      curated.name.toLowerCase() === (author.name || author.author_name || '').toLowerCase()
+  )
+  const books = Array.isArray(author.books)
+    ? author.books.map((book) => (typeof book === 'string' ? book : book?.title)).filter(Boolean)
+    : []
+
+  return {
+    ...curatedAuthor,
+    ...author,
+    name: author.name || author.author_name || curatedAuthor?.name || 'Penulis tanpa nama',
+    tagline: author.tagline || curatedAuthor?.tagline || 'Penulis Sastra & Esais',
+    genre: author.genre || curatedAuthor?.genre || 'Sastra & Esai',
+    category: author.category || curatedAuthor?.category || 'other',
+    location: author.location || curatedAuthor?.location || 'Belum tersedia',
+    bioExcerpt:
+      author.bioExcerpt || author.biography || curatedAuthor?.bioExcerpt || 'Biografi belum tersedia.',
+    popularBooks: Array.isArray(author.popularBooks)
+      ? author.popularBooks
+      : books.length > 0
+        ? books
+        : curatedAuthor?.popularBooks || [],
+    criticScore: author.criticScore || curatedAuthor?.criticScore || '-',
+    activeReaders: author.activeReaders || curatedAuthor?.activeReaders || '0',
+    isFeatured: author.isFeatured ?? curatedAuthor?.isFeatured ?? false
+  }
+}
+
 export default function AuthorsDirectoryPage({ onNavigateHome, onNavigateAuthorDetail, onNavigateBookDetail }) {
+  const [authorsList, setAuthorsList] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('all')
+
+  useEffect(() => {
+    let isMounted = true
+
+    authorsApi.getAuthors()
+      .then((authors) => {
+        if (isMounted) {
+          setAuthorsList(Array.isArray(authors) ? authors.filter(Boolean).map(normalizeDirectoryAuthor) : [])
+        }
+      })
+      .catch((error) => {
+        console.error('Gagal memuat daftar penulis:', error)
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [])
 
   const filterCategories = [
     { id: 'all', label: 'Semua Penulis' },
@@ -22,7 +72,8 @@ export default function AuthorsDirectoryPage({ onNavigateHome, onNavigateAuthorD
     { id: 'classics', label: 'Klasik & Sejarah' },
   ]
 
-  const filteredAuthors = (authorsList.length > 0 ? authorsList : POPULAR_AUTHORS).filter((author) => {
+  const directoryAuthors = authorsList.length > 0 ? authorsList : POPULAR_AUTHORS
+  const filteredAuthors = directoryAuthors.filter((author) => {
     const matchesCategory =
       selectedCategory === 'all' || author.category === selectedCategory
     const matchesSearch =
@@ -33,7 +84,7 @@ export default function AuthorsDirectoryPage({ onNavigateHome, onNavigateAuthorD
     return matchesCategory && matchesSearch
   })
 
-  const featuredAuthor = authorsList.find((a) => a.isFeatured) || POPULAR_AUTHORS[0]
+  const featuredAuthor = directoryAuthors.find((a) => a.isFeatured) || POPULAR_AUTHORS[0]
 
   return (
     <div className="w-full bg-[#FCF9F3] min-h-screen text-[#1C1C18] font-sans antialiased">
