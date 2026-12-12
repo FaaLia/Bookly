@@ -6,6 +6,28 @@ function validRating(value) {
   return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
 }
 
+// GET /api/reviews/recent  (publik)
+exports.listRecent = async (req, res) => {
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 50);
+    const { rows } = await pool.query(
+      `SELECT r.review_id, r.rating, r.review_text, r.created_at, r.updated_at,
+              u.user_id, u.name AS user_name,
+              b.book_id, b.api_book_id, b.title AS book_title, b.cover_image
+       FROM reviews r
+       JOIN books b ON b.book_id = r.book_id
+       JOIN users u ON u.user_id = r.user_id
+       ORDER BY r.created_at DESC
+       LIMIT $1`,
+      [limit],
+    );
+    res.json({ total: rows.length, reviews: rows });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Gagal mengambil ulasan terbaru" });
+  }
+};
+
 // GET /api/reviews/book/:apiBookId  (publik)
 exports.listByBook = async (req, res) => {
   try {

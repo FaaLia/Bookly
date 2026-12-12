@@ -1,6 +1,22 @@
-import React, { useState } from 'react'
-import { BookMarked, Eye, EyeOff, ArrowRight, ArrowLeft, Check, Feather } from 'lucide-react'
+import React, { useState, useEffect } from 'react'
+import { BookMarked, Eye, EyeOff, ArrowRight, ArrowLeft, Check, Feather, X } from 'lucide-react'
 import { authApi } from '../services/api'
+import GoogleAuthButton from './GoogleAuthButton'
+
+const INFO_TOPICS = {
+  terms: {
+    title: 'Ketentuan Layanan Bookly',
+    body: 'Dengan mendaftar di Bookly, Anda dapat menyimpan buku ke daftar bacaan, menandai buku favorit, dan menulis ulasan jujur. Hindari spam serta konten yang melanggar hak cipta atau merugikan pembaca lain.',
+  },
+  privacy: {
+    title: 'Kebijakan Privasi',
+    body: 'Data akun Anda (nama, email, serta ulasan) disimpan secara aman di database Bookly. Nama Anda ditampilkan bersama ulasan yang Anda publikasikan.',
+  },
+  support: {
+    title: 'Bantuan & Kurasi Bookly',
+    body: 'Bookly mengelola katalog buku berbahasa Indonesia dan terjemahan dengan data yang tersimpan di database PostgreSQL serta integrasi Google Books API.',
+  },
+}
 
 export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRegisterSuccess }) {
   const [formData, setFormData] = useState({
@@ -16,20 +32,29 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [successMessage, setSuccessMessage] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
+  const [infoModalKey, setInfoModalKey] = useState(null)
 
-  // Calculate password strength score (0-4)
+  useEffect(() => {
+    if (!infoModalKey) return
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setInfoModalKey(null)
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [infoModalKey])
+
   const getPasswordStrength = (pass) => {
     if (!pass) return { score: 0, label: '', color: 'bg-transparent' }
     let score = 0
-    if (pass.length >= 8) score += 1
-    if (/[A-Z]/.test(pass)) score += 1
+    if (pass.length >= 6) score += 1
+    if (pass.length >= 8 && /[A-Z]/.test(pass)) score += 1
     if (/[0-9]/.test(pass)) score += 1
     if (/[^A-Za-z0-9]/.test(pass)) score += 1
 
-    if (score <= 1) return { score: 1, label: 'Kekuatan: Lemah', color: 'bg-amber-600' }
-    if (score === 2) return { score: 2, label: 'Kekuatan: Cukup', color: 'bg-amber-500' }
+    if (score <= 1) return { score: 1, label: 'Kekuatan: Cukup', color: 'bg-amber-600' }
+    if (score === 2) return { score: 2, label: 'Kekuatan: Sedang', color: 'bg-amber-500' }
     if (score === 3) return { score: 3, label: 'Kekuatan: Bagus', color: 'bg-[#68574B]' }
-    return { score: 4, label: 'Kekuatan: Sangat Kuat', color: 'bg-[#483E37]' }
+    return { score: 4, label: 'Kekuatan: Kuat', color: 'bg-[#483E37]' }
   }
 
   const strength = getPasswordStrength(formData.password)
@@ -47,7 +72,7 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
     e.preventDefault()
 
     if (!formData.name.trim()) {
-      setErrorMessage('Mohon isi nama lengkap atau nama pena Anda.')
+      setErrorMessage('Mohon isi nama lengkap Anda.')
       return
     }
 
@@ -57,7 +82,7 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
     }
 
     if (formData.password.length < 6) {
-      setErrorMessage('Kata sandi harus memiliki minimal 6 karakter sesuai spesifikasi Bookly.')
+      setErrorMessage('Kata sandi harus memiliki minimal 6 karakter.')
       return
     }
 
@@ -77,11 +102,11 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
       const res = await authApi.register({
         name: formData.name.trim(),
         email: formData.email.trim(),
-        password: formData.password
+        password: formData.password,
       })
-      setSuccessMessage(res.message || `Selamat datang di Sanctuary, ${formData.name}! Rak bacamu telah disiapkan.`)
+      setSuccessMessage(res.message || `Selamat datang di Bookly, ${formData.name.trim()}!`)
       if (onRegisterSuccess) {
-        setTimeout(() => onRegisterSuccess(res.user), 700)
+        onRegisterSuccess(res.user)
       }
     } catch (err) {
       setErrorMessage(err.message || 'Gagal mendaftar. Pastikan email belum terdaftar.')
@@ -90,68 +115,50 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
     }
   }
 
+  const activeInfo = infoModalKey ? INFO_TOPICS[infoModalKey] : null
+
   return (
     <div className="min-h-screen w-full bg-[#F6F3ED] flex items-center justify-center p-3 sm:p-6 lg:p-10">
-      
-      {/* Background + Shadow Main Container: 1280px by 992px responsive */}
-      <div className="w-full max-w-[1280px] min-h-[920px] bg-white rounded-lg shadow-book overflow-hidden flex flex-col lg:flex-row relative">
-
-        {/* ========================================================= */}
-        {/* LEFT COLUMN: The Sanctuary (approx 58%)                    */}
-        {/* ========================================================= */}
-        <section 
-          aria-label="The Sanctuary"
+      <div className="w-full max-w-[1280px] min-h-[880px] bg-white rounded-lg shadow-book overflow-hidden flex flex-col lg:flex-row relative">
+        {/* LEFT COLUMN */}
+        <section
+          aria-label="Kutipan Sastra"
           className="relative w-full lg:w-[58%] bg-[#483E37] text-white flex flex-col justify-between p-8 sm:p-12 lg:p-16 overflow-hidden select-none isolation-auto"
         >
-          {/* Atmospheric Backdrop Image with scrim */}
-          <div 
-            className="absolute -inset-6 bg-cover bg-center pointer-events-none mix-blend-multiply opacity-55 transition-transform duration-1000 ease-out hover:scale-105"
+          <div
+            className="absolute -inset-6 bg-cover bg-center pointer-events-none mix-blend-multiply opacity-55"
             style={{
               backgroundImage: `url('https://images.unsplash.com/photo-1507842229450-799042b9340e?q=80&w=1400&auto=format&fit=crop')`,
             }}
           />
-
-          {/* Warm gradient scrims for absolute legibility & tactile vignette */}
-          <div 
+          <div
             className="absolute inset-0 pointer-events-none"
             style={{
-              background: 'linear-gradient(0deg, #483E37 0%, rgba(72, 62, 55, 0.6) 50%, rgba(72, 62, 55, 0.0) 100%)',
+              background: 'linear-gradient(0deg, #483E37 0%, rgba(72, 62, 55, 0.65) 50%, rgba(72, 62, 55, 0.15) 100%)',
             }}
           />
-          <div 
+          <div
             className="absolute inset-0 pointer-events-none"
             style={{
-              background: 'linear-gradient(90deg, rgba(72, 62, 55, 0.85) 0%, rgba(72, 62, 55, 0.3) 50%, rgba(72, 62, 55, 0.6) 100%)',
+              background: 'linear-gradient(90deg, rgba(72, 62, 55, 0.85) 0%, rgba(72, 62, 55, 0.35) 50%, rgba(72, 62, 55, 0.65) 100%)',
             }}
           />
 
-          {/* Subtle Decorative Archival Lines (Background Texture) */}
-          <div className="absolute right-0 top-0 bottom-0 w-[1px] bg-white/10 pointer-events-none hidden lg:block" />
-
-          {/* Warm Ambient Glow Overlay + Blur */}
-          <div 
-            className="absolute -right-24 -top-24 w-96 h-96 rounded-xl pointer-events-none blur-2xl"
-            style={{ background: 'rgba(255, 220, 188, 0.08)' }}
-          />
-
-          {/* Top Return Link (Header Area on Left Column) */}
           <div className="relative z-10 flex items-center justify-between">
             <button
               type="button"
               onClick={onNavigateToHome}
-              className="inline-flex items-center gap-2 text-xs font-sans tracking-wider uppercase text-[#D6C8BE] hover:text-[#FFF8F5] transition-colors group"
+              className="inline-flex items-center gap-2 min-h-[44px] text-xs font-sans tracking-wider uppercase text-[#EDE6DF] hover:text-white transition-colors group cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-1" />
               <span>Kembali ke Beranda</span>
             </button>
-            <span className="text-[11px] font-sans tracking-widest text-[#FABA75]/80 uppercase">
-              Edisi Perdana
+            <span className="text-[11px] font-sans tracking-widest text-[#FABA75] uppercase">
+              Akun Pembaca
             </span>
           </div>
 
-          {/* Central Hero Content: Monolithic Literary Quote */}
           <div className="relative z-10 my-auto py-10 lg:py-16 max-w-[576px]">
-            {/* Tag / Category Header with Horizontal Divider */}
             <div className="flex items-center gap-3 mb-6">
               <span className="w-8 h-[1px] bg-[#FABA75]/70" />
               <span className="font-sans font-semibold text-xs leading-4 tracking-[1.2px] uppercase text-[#FABA75]">
@@ -159,189 +166,160 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
               </span>
             </div>
 
-            {/* Inspiring Literary Blockquote for Registration */}
-            <blockquote className="font-serif italic font-normal text-3xl sm:text-4xl lg:text-[46px] lg:leading-[54px] tracking-tight text-[#FFF8F5] mb-8">
-              â€œSebuah buku adalah pintu gerbang menuju semesta baru yang menunggumu untuk dijelajahi. Buka lembaran pertamamu di sini.â€
+            <blockquote className="font-serif italic font-normal text-3xl sm:text-4xl lg:text-[44px] lg:leading-[54px] tracking-tight text-[#FFF8F5] mb-8">
+              "Sebuah buku adalah pintu gerbang menuju semesta baru yang menunggumu untuk dijelajahi. Buka lembaran pertamamu di sini."
             </blockquote>
 
-            {/* Author / Citation Container */}
             <div className="flex items-center gap-4">
-              {/* Emblem Badge Icon */}
               <div className="w-8 h-8 rounded-xl bg-[#FFDCBC]/20 flex items-center justify-center flex-shrink-0">
                 <Feather className="w-4 h-4 text-[#FFDCBC]" />
               </div>
-
-              {/* Author Details */}
               <div className="flex flex-col">
                 <cite className="font-serif not-italic font-medium text-lg sm:text-xl text-white leading-snug">
-                  Carlos Ruiz ZafÃ³n
+                  Carlos Ruiz Zafon
                 </cite>
-                <span className="font-sans text-xs sm:text-sm text-[#D6C8BE] leading-tight">
-                  Pengelana Kata &amp; Penulis Sastra
+                <span className="font-sans text-xs sm:text-sm text-[#EDE6DF] leading-tight">
+                  Penulis &amp; Pengulas Sastra
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Left Column Bottom Perks Footer */}
-          <div className="relative z-10 pt-6 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs font-sans text-[#D6C8BE]">
-            <span>
-              Kurasi koleksi tanpa batas
-            </span>
+          <div className="relative z-10 pt-6 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 text-xs font-sans text-[#EDE6DF]">
+            <span>Daftar bacaan pribadi</span>
             <span>•</span>
-            <span>Refleksi &amp; catatan pribadi</span>
+            <span>Simpan buku favorit</span>
             <span>•</span>
-            <span>Komunitas literasi santun</span>
+            <span>Ulasan pembaca</span>
           </div>
         </section>
 
-
-        {/* ========================================================= */}
-        {/* RIGHT COLUMN: Authentication Sanctuary (approx 42%)       */}
-        {/* ========================================================= */}
-        <section 
-          aria-label="Form Pendaftaran Sanctuary"
+        {/* RIGHT COLUMN: Form */}
+        <section
+          aria-label="Form Pendaftaran"
           className="w-full lg:w-[42%] bg-white flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto"
         >
-          {/* Top Row: Editorial Branding & Emblem */}
           <div className="flex items-center justify-between pb-4">
-            <a 
-              href="#" 
-              onClick={(e) => { e.preventDefault(); if (onNavigateToHome) onNavigateToHome(); }}
-              className="flex items-center gap-2.5 group"
+            <button
+              type="button"
+              onClick={onNavigateToHome}
+              className="flex items-center gap-2.5 group cursor-pointer"
             >
-              {/* Logo Box Emblem (#FFEADD) */}
               <div className="w-9 h-9 rounded bg-[#FFEADD] flex items-center justify-center shadow-sm transition-transform group-hover:scale-105">
                 <BookMarked className="w-4 h-4 text-[#483E37]" />
               </div>
               <span className="font-serif text-[28px] leading-9 font-semibold tracking-[-0.7px] text-[#261910]">
                 Bookly<span className="text-[#835418]">.</span>
               </span>
-            </a>
+            </button>
 
-            {/* Quick Switch to Login on Top Right */}
             <button
               type="button"
               onClick={onNavigateToLogin}
-              className="text-xs font-sans font-medium text-[#835418] hover:underline"
+              className="text-xs font-sans font-medium text-[#835418] hover:underline py-2 cursor-pointer"
             >
               Sudah punya akun?
             </button>
           </div>
 
-          {/* Main Form Container */}
           <div className="py-4 my-auto max-w-[448px] w-full mx-auto">
-            {/* Header Text */}
             <div className="mb-6">
               <h1 className="font-serif font-medium text-3xl sm:text-[38px] leading-[44px] tracking-[-1px] text-[#261910] mb-2">
                 Ciptakan Akun Baru
               </h1>
               <p className="font-sans text-sm sm:text-[15px] leading-relaxed text-[#424844]">
-                Buka ruang baca pribadimu, simpan catatan perenungan, dan mulailah kurasi karya sastra terbaik.
+                Buat akun untuk mencatat buku yang sedang dibaca, menandai favorit, dan menulis ulasan.
               </p>
             </div>
 
-            {/* Success State Alert */}
             {successMessage && (
               <div className="mb-6 p-4 rounded bg-[#EAE2DC]/60 border border-[#483E37]/20 flex items-start gap-3">
                 <Check className="w-5 h-5 text-[#483E37] mt-0.5 flex-shrink-0" />
-                <div className="flex-1">
-                  <p className="font-sans text-sm font-medium text-[#483E37]">{successMessage}</p>
-                  <button
-                    type="button"
-                    onClick={onNavigateToLogin}
-                    className="mt-2 text-xs font-sans font-semibold text-[#835418] underline inline-flex items-center gap-1"
-                  >
-                    Masuk ke Sanctuary sekarang <ArrowRight className="w-3 h-3" />
-                  </button>
-                </div>
+                <p className="font-sans text-sm font-medium text-[#483E37]">{successMessage}</p>
               </div>
             )}
 
-            {/* Error State Alert */}
             {errorMessage && (
               <div className="mb-5 p-3 rounded bg-red-50 border border-red-200 text-red-800 text-xs font-sans">
                 {errorMessage}
               </div>
             )}
 
-            {/* Form Elements */}
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              
-              {/* Field 1: Nama Lengkap / Pena */}
               <div className="flex flex-col gap-1.5">
-                <label 
+                <label
                   htmlFor="register-name"
                   className="font-sans font-medium text-xs sm:text-sm tracking-[0.28px] text-[#261910]"
                 >
-                  Nama Lengkap / Nama Pena
+                  Nama Lengkap
                 </label>
-                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/30 focus-within:border-[#483E37] transition-colors">
+                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/50 focus-within:border-[#483E37] transition-colors">
                   <input
                     id="register-name"
                     name="name"
                     type="text"
+                    autoComplete="name"
                     required
                     value={formData.name}
                     onChange={handleChange}
-                    placeholder="e.g. Pramoedya Ananta"
-                    className="w-full h-[46px] px-4 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#737973] focus:outline-none"
+                    placeholder="Nama lengkap Anda"
+                    className="w-full h-[46px] px-4 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#575049]/70 focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Field 2: Alamat Email */}
               <div className="flex flex-col gap-1.5">
-                <label 
+                <label
                   htmlFor="register-email"
                   className="font-sans font-medium text-xs sm:text-sm tracking-[0.28px] text-[#261910]"
                 >
                   Email
                 </label>
-                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/30 focus-within:border-[#483E37] transition-colors">
+                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/50 focus-within:border-[#483E37] transition-colors">
                   <input
                     id="register-email"
                     name="email"
                     type="email"
+                    autoComplete="email"
                     required
                     value={formData.email}
                     onChange={handleChange}
-                    placeholder="kurator@sanctuary.org"
-                    className="w-full h-[46px] px-4 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#737973] focus:outline-none"
+                    placeholder="nama@email.com"
+                    className="w-full h-[46px] px-4 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#575049]/70 focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Field 3: Kata Sandi (Password) */}
               <div className="flex flex-col gap-1.5">
-                <label 
+                <label
                   htmlFor="register-password"
                   className="font-sans font-medium text-xs sm:text-sm tracking-[0.28px] text-[#261910]"
                 >
                   Kata Sandi
                 </label>
-                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/30 focus-within:border-[#483E37] transition-colors flex items-center">
+                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/50 focus-within:border-[#483E37] transition-colors flex items-center">
                   <input
                     id="register-password"
                     name="password"
                     type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
                     required
+                    minLength={6}
                     value={formData.password}
                     onChange={handleChange}
-                    placeholder="Minimal 8 karakter"
-                    className="w-full h-[46px] pl-4 pr-11 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#737973] focus:outline-none"
+                    placeholder="Minimal 6 karakter"
+                    className="w-full h-[46px] pl-4 pr-11 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#575049]/70 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 p-1 text-[#737973] hover:text-[#261910] transition-colors"
-                    aria-label={showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+                    className="absolute right-2 p-2 text-[#575049] hover:text-[#261910] transition-colors cursor-pointer"
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
 
-                {/* Password strength bar */}
                 {formData.password && (
                   <div className="mt-1 flex items-center gap-2">
                     <div className="flex-1 h-1.5 bg-[#EBE8E2] rounded-full overflow-hidden flex gap-0.5">
@@ -350,42 +328,41 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
                       <div className={`h-full flex-1 rounded-full ${strength.score >= 3 ? strength.color : 'bg-transparent'}`} />
                       <div className={`h-full flex-1 rounded-full ${strength.score >= 4 ? strength.color : 'bg-transparent'}`} />
                     </div>
-                    <span className="font-sans text-[11px] text-[#737973]">{strength.label}</span>
+                    <span className="font-sans text-[11px] text-[#575049]">{strength.label}</span>
                   </div>
                 )}
               </div>
 
-              {/* Field 4: Konfirmasi Kata Sandi */}
               <div className="flex flex-col gap-1.5">
-                <label 
+                <label
                   htmlFor="register-confirm-password"
                   className="font-sans font-medium text-xs sm:text-sm tracking-[0.28px] text-[#261910]"
                 >
                   Konfirmasi Kata Sandi
                 </label>
-                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/30 focus-within:border-[#483E37] transition-colors flex items-center">
+                <div className="relative rounded bg-[#FFF8F5] shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/50 focus-within:border-[#483E37] transition-colors flex items-center">
                   <input
                     id="register-confirm-password"
                     name="confirmPassword"
                     type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
                     required
                     value={formData.confirmPassword}
                     onChange={handleChange}
                     placeholder="Ulangi kata sandi Anda"
-                    className="w-full h-[46px] pl-4 pr-11 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#737973] focus:outline-none"
+                    className="w-full h-[46px] pl-4 pr-11 bg-transparent font-sans text-sm sm:text-base text-[#261910] placeholder-[#575049]/70 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-3 p-1 text-[#737973] hover:text-[#261910] transition-colors"
-                    aria-label={showConfirmPassword ? "Sembunyikan konfirmasi kata sandi" : "Lihat konfirmasi kata sandi"}
+                    className="absolute right-2 p-2 text-[#575049] hover:text-[#261910] transition-colors cursor-pointer"
+                    aria-label={showConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Lihat konfirmasi kata sandi'}
                   >
                     {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              {/* Persetujuan Syarat & Ketentuan Checkbox */}
               <div className="flex items-start gap-2.5 pt-1">
                 <input
                   id="agreeTerms"
@@ -395,23 +372,29 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
                   onChange={handleChange}
                   className="w-4 h-4 mt-0.5 rounded border-[#C2C8C2] text-[#483E37] focus:ring-[#483E37] cursor-pointer accent-[#483E37]"
                 />
-                <label 
-                  htmlFor="agreeTerms" 
-                  className="font-sans text-xs sm:text-sm text-[#424844] leading-snug cursor-pointer select-none"
-                >
-                  Saya menyetujui{' '}
-                  <a href="#" className="underline text-[#835418] hover:text-[#261910]">
+                <span className="font-sans text-xs sm:text-sm text-[#424844] leading-snug">
+                  <label htmlFor="agreeTerms" className="cursor-pointer select-none">
+                    Saya menyetujui{' '}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setInfoModalKey('terms')}
+                    className="underline text-[#835418] hover:text-[#261910] cursor-pointer"
+                  >
                     Ketentuan Layanan
-                  </a>{' '}
+                  </button>{' '}
                   dan{' '}
-                  <a href="#" className="underline text-[#835418] hover:text-[#261910]">
+                  <button
+                    type="button"
+                    onClick={() => setInfoModalKey('privacy')}
+                    className="underline text-[#835418] hover:text-[#261910] cursor-pointer"
+                  >
                     Kebijakan Privasi
-                  </a>{' '}
-                  Sanctuary.
-                </label>
+                  </button>{' '}
+                  Bookly.
+                </span>
               </div>
 
-              {/* Primary Submit Button */}
               <button
                 type="submit"
                 disabled={isSubmitting}
@@ -420,53 +403,42 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
                 {isSubmitting ? (
                   <span className="inline-flex items-center gap-2">
                     <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Mempersiapkan Rak...
+                    Membuat Akun...
                   </span>
                 ) : (
                   <>
-                    <span>Daftar ke Sanctuary</span>
+                    <span>Daftar ke Bookly</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </>
                 )}
               </button>
             </form>
 
-            {/* Elegant Parchment Separator */}
             <div className="relative flex items-center justify-center my-5">
-              <div className="w-full h-[1px] bg-[#F7DECE]" />
-              <span className="absolute px-4 bg-white font-serif italic text-xs sm:text-sm text-[#737973]">
+              <div className="w-full h-[1px] bg-[#DFD5C7]" />
+              <span className="relative px-4 bg-white font-serif italic text-xs sm:text-sm text-[#575049] whitespace-nowrap">
                 atau daftar dengan
               </span>
+              <div className="w-full h-[1px] bg-[#DFD5C7]" />
             </div>
 
-            {/* Social Auth (Google Only - Centered) */}
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => {
-                  if (onRegisterSuccess) onRegisterSuccess();
-                }}
-                className="w-full max-w-sm h-11 px-4 bg-white hover:bg-[#FAF7F2] border border-[#DFD5C7] hover:border-[#483E37] rounded-lg shadow-xs flex items-center justify-center gap-2.5 transition-all cursor-pointer"
-              >
-                <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24">
-                  <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z" />
-                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5.1 3.7-8.8z" />
-                  <path fill="#FBBC05" d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15.1s.7 5.4 1.9 7.8l3.7-2.9z" />
-                  <path fill="#34A853" d="M12 23.5c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2.4-6.4-5.2L1.9 16.5C3.7 20.3 7.5 23.5 12 23.5z" />
-                </svg>
-                <span className="font-sans font-medium text-xs sm:text-sm text-[#483E37]">
-                  Daftar dengan Google
-                </span>
-              </button>
-            </div>
+            <GoogleAuthButton
+              mode="signup"
+              rememberMe={true}
+              onLoadingChange={setIsSubmitting}
+              onError={(msg) => setErrorMessage(msg)}
+              onSuccess={(res) => {
+                setSuccessMessage(res.message || 'Berhasil mendaftar dengan Google.')
+                if (onRegisterSuccess) onRegisterSuccess(res.user)
+              }}
+            />
 
-            {/* Registration to Login Link */}
             <div className="mt-5 text-center flex items-center justify-center gap-1.5 font-sans text-xs sm:text-sm text-[#424844]">
-              <span>Sudah memiliki akun Sanctuary?</span>
+              <span>Sudah memiliki akun Bookly?</span>
               <button
                 type="button"
                 onClick={onNavigateToLogin}
-                className="font-medium text-[#835418] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                className="font-medium text-[#835418] hover:underline inline-flex items-center gap-0.5 py-2 cursor-pointer"
               >
                 Masuk ke Akun
                 <ArrowRight className="w-3 h-3" />
@@ -474,19 +446,66 @@ export default function RegisterPage({ onNavigateToLogin, onNavigateToHome, onRe
             </div>
           </div>
 
-          {/* Right Column Footer: Micro-Meta */}
-          <div className="pt-4 border-t border-[#C2C8C2]/20 flex items-center justify-center gap-4 text-[11px] font-sans font-semibold tracking-[0.72px] text-[#737973] uppercase">
-            <a href="#" className="hover:text-[#261910] transition-colors">
+          <div className="pt-4 border-t border-[#C2C8C2]/30 flex items-center justify-center gap-4 text-[11px] font-sans font-semibold tracking-[0.72px] text-[#575049] uppercase">
+            <button
+              type="button"
+              onClick={() => setInfoModalKey('support')}
+              className="hover:text-[#261910] transition-colors py-1 cursor-pointer"
+            >
               Bantuan &amp; Kurasi
-            </a>
-            <span>â€¢</span>
-            <a href="#" className="hover:text-[#261910] transition-colors">
+            </button>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={() => setInfoModalKey('privacy')}
+              className="hover:text-[#261910] transition-colors py-1 cursor-pointer"
+            >
               Privasi &amp; Etika Baca
-            </a>
+            </button>
           </div>
         </section>
-
       </div>
+
+      {activeInfo && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setInfoModalKey(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="register-info-title"
+            className="w-full max-w-md bg-[#FAF7F2] rounded-xl border border-[#DFD5C7] shadow-xl p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <h2 id="register-info-title" className="font-serif text-xl font-medium text-[#261910]">
+                {activeInfo.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInfoModalKey(null)}
+                aria-label="Tutup dialog"
+                className="p-2 text-[#575049] hover:text-[#261910] rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="font-sans text-sm leading-relaxed text-[#424844] mb-5">
+              {activeInfo.body}
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setInfoModalKey(null)}
+                className="px-4 py-2 bg-[#483E37] hover:bg-[#3D342E] text-white font-sans text-xs font-medium rounded-lg cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -38,20 +38,39 @@ exports.getDetail = async (req, res) => {
   }
 };
 
-// GET /api/books?page=1&limit=20&category=literary-fiction&sort=rating
+// GET /api/books?page=1&limit=20&category=literary-fiction&sort=rating&q=...
 exports.list = async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query, 50);
     const params = [limit, offset];
-    let filter = '';
+    const conditions = [];
 
     if (req.query.category) {
       params.push(labelForSlug(req.query.category) || req.query.category);
-      filter = `WHERE EXISTS (
+      conditions.push(`EXISTS (
         SELECT 1 FROM book_categories bc
         JOIN categories c ON c.category_id = bc.category_id
-        WHERE bc.book_id = b.book_id AND c.category_name = $3)`;
+        WHERE bc.book_id = b.book_id AND c.category_name = $${params.length})`);
     }
+
+    const q = (req.query.q || '').trim();
+    if (q) {
+      params.push(`%${q}%`);
+      const idx = params.length;
+      conditions.push(`(
+        b.title ILIKE $${idx}
+        OR b.api_book_id ILIKE $${idx}
+        OR EXISTS (
+          SELECT 1 FROM book_authors ba
+          JOIN authors a ON a.author_id = ba.author_id
+          WHERE ba.book_id = b.book_id AND a.author_name ILIKE $${idx}
+        )
+      )`);
+    }
+
+    const filter = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countParams = params.slice(2);
+    const countFilter = filter.replace(/\$(\d+)/g, (_m, n) => `$${Number(n) - 2}`);
 
     const orders = {
       newest: 'created_at DESC',
@@ -66,33 +85,36 @@ exports.list = async (req, res) => {
     };
     const orderBy = orders[req.query.sort] || orders.newest;
 
-    const { rows } = await pool.query(
-      `SELECT * FROM (
-         SELECT b.book_id, b.api_book_id, b.title, b.cover_image, b.published_date, b.created_at,
-                b.google_average_rating::float AS google_average_rating,
-                b.google_ratings_count,
-                COALESCE((SELECT json_agg(a.author_name ORDER BY a.author_name)
-                          FROM book_authors ba
-                          JOIN authors a ON a.author_id = ba.author_id
-                          WHERE ba.book_id = b.book_id), '[]'::json) AS authors,
-                COALESCE((SELECT json_agg(c.category_name ORDER BY c.category_name)
-                          FROM book_categories bc
-                          JOIN categories c ON c.category_id = bc.category_id
-                          WHERE bc.book_id = b.book_id), '[]'::json) AS categories,
-                (SELECT ROUND(AVG(r.rating), 2)::float
-                 FROM reviews r WHERE r.book_id = b.book_id) AS average_rating,
-                (SELECT COUNT(*)::int
-                 FROM reviews r WHERE r.book_id = b.book_id) AS reviews_count
-         FROM books b
-         ${filter}
-       ) t
-       ORDER BY ${orderBy}
-       LIMIT $1 OFFSET $2`,
-      params
-    );
+    const [{ rows: countRows }, { rows }] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS total FROM books b ${countFilter}`, countParams),
+      pool.query(
+        `SELECT * FROM (
+           SELECT b.book_id, b.api_book_id, b.title, b.description, b.publisher, b.cover_image, b.published_date, b.created_at,
+                  b.google_average_rating::float AS google_average_rating,
+                  b.google_ratings_count,
+                  COALESCE((SELECT json_agg(a.author_name ORDER BY a.author_name)
+                            FROM book_authors ba
+                            JOIN authors a ON a.author_id = ba.author_id
+                            WHERE ba.book_id = b.book_id), '[]'::json) AS authors,
+                  COALESCE((SELECT json_agg(c.category_name ORDER BY c.category_name)
+                            FROM book_categories bc
+                            JOIN categories c ON c.category_id = bc.category_id
+                            WHERE bc.book_id = b.book_id), '[]'::json) AS categories,
+                  (SELECT ROUND(AVG(r.rating), 2)::float
+                   FROM reviews r WHERE r.book_id = b.book_id) AS average_rating,
+                  (SELECT COUNT(*)::int
+                   FROM reviews r WHERE r.book_id = b.book_id) AS reviews_count
+           FROM books b
+           ${filter}
+         ) t
+         ORDER BY ${orderBy}
+         LIMIT $1 OFFSET $2`,
+        params
+      ),
+    ]);
 
     const books = rows.map(({ created_at, ...book }) => withRating(book));
-    res.json({ page, limit, books });
+    res.json({ page, limit, total: countRows[0]?.total ?? books.length, books });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Gagal mengambil daftar buku' });

@@ -1,8 +1,10 @@
-import React, { useState } from 'react'
-import { Search, Menu, X, User, LogOut, Users } from 'lucide-react'
+import React, { useState, useEffect } from 'react'
+import { Search, Menu, X, User, LogOut, Shield } from 'lucide-react'
 
 export default function Navbar({
   onSearchChange,
+  onSearchSubmit,
+  searchQuery: controlledSearch,
   onNavigateLogin,
   onNavigateRegister,
   onNavigateHome,
@@ -10,23 +12,49 @@ export default function Navbar({
   onNavigateAuthor,
   onNavigateCommunity,
   onNavigateProfile,
+  onNavigateAdmin,
   onLogout,
   isLoggedIn = false,
   activeNav = 'home',
-  userName = 'Dewi Anggraini',
-  userAvatar = null
+  userName = '',
+  userRole = 'user',
+  userAvatar = null,
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [searchValue, setSearchValue] = useState('')
+  const [searchValue, setSearchValue] = useState(controlledSearch || '')
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false)
+
+  const displaySearch = controlledSearch !== undefined ? controlledSearch : searchValue
+  const isAdmin = isLoggedIn && userRole === 'admin'
+
+  useEffect(() => {
+    if (!profileDropdownOpen && !mobileMenuOpen) return
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setProfileDropdownOpen(false)
+        setMobileMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [profileDropdownOpen, mobileMenuOpen])
 
   const handleSearch = (e) => {
     setSearchValue(e.target.value)
     if (onSearchChange) onSearchChange(e.target.value)
   }
 
+  const handleSearchKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      setMobileMenuOpen(false)
+      if (onSearchSubmit) onSearchSubmit(displaySearch)
+    }
+  }
+
   const handleNavClick = (action) => {
     setMobileMenuOpen(false)
+    setProfileDropdownOpen(false)
     if (action) action()
   }
 
@@ -34,15 +62,11 @@ export default function Navbar({
     if (e) e.preventDefault()
     handleNavClick(onNavigateHome)
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
-    document.documentElement.scrollTop = 0
-    document.body.scrollTop = 0
   }
 
   return (
     <header className="sticky top-0 z-50 bg-[#483E37]/95 backdrop-blur-md border-b border-[#5C4F46] h-[81px] transition-colors shadow-sm">
-      <div className="max-w-[1280px] mx-auto px-6 h-20 flex items-center justify-between gap-6">
-        
-        {/* Brand Logo: Warna warm ivory/cream disesuaikan dengan header taupe agar kontras & tidak nabrak */}
+      <div className="max-w-[1280px] mx-auto px-6 h-20 flex items-center justify-between gap-4">
         <a
           href="#/"
           onClick={handleGoHome}
@@ -54,9 +78,8 @@ export default function Navbar({
           </span>
         </a>
 
-        {/* Navigasi Tengah bergaya Pill / Tab - Desktop */}
+        {/* Desktop Nav */}
         <nav className="hidden lg:flex items-center gap-1.5 text-sm font-sans font-medium">
-          {/* Link 1: Populer / Beranda */}
           <a
             href="#/"
             onClick={handleGoHome}
@@ -69,7 +92,6 @@ export default function Navbar({
             Populer
           </a>
 
-          {/* Link 2: Katalog */}
           <a
             href="#/catalog"
             onClick={(e) => {
@@ -85,12 +107,11 @@ export default function Navbar({
             Katalog
           </a>
 
-          {/* Link 3: Penulis */}
           <a
             href="#/author"
             onClick={(e) => {
               e.preventDefault()
-              handleNavClick(onNavigateAuthor)
+              handleNavClick(() => onNavigateAuthor && onNavigateAuthor())
             }}
             className={`transition-all cursor-pointer ${
               activeNav === 'author'
@@ -101,12 +122,11 @@ export default function Navbar({
             Penulis
           </a>
 
-          {/* Link 4: Komunitas (Menggantikan Ulasan) */}
           <a
             href="#/community"
             onClick={(e) => {
               e.preventDefault()
-              handleNavClick(onNavigateCommunity)
+              handleNavClick(() => onNavigateCommunity && onNavigateCommunity())
             }}
             className={`transition-all cursor-pointer ${
               activeNav === 'community'
@@ -116,34 +136,52 @@ export default function Navbar({
           >
             Komunitas
           </a>
+
+          {isAdmin && (
+            <a
+              href="#/admin"
+              onClick={(e) => {
+                e.preventDefault()
+                handleNavClick(onNavigateAdmin)
+              }}
+              className={`transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                activeNav === 'admin'
+                  ? 'px-5 py-2 bg-[#FAF7F2] text-[#483E37] font-semibold shadow-sm rounded-full'
+                  : 'px-4 py-2 text-[#FABA75] hover:text-white hover:bg-white/10 rounded-full'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Admin</span>
+            </a>
+          )}
         </nav>
 
-        {/* Search Pill & Profil Avatar - Desktop */}
+        {/* Search & Profile - Desktop */}
         <div className="hidden sm:flex items-center gap-3">
-          {/* Search Pill - Disesuaikan dengan nuansa taupe */}
-          <div className="w-[288px] h-9 bg-[#5A4F46] border border-[#6B5E53] rounded-full px-3.5 flex items-center gap-2 focus-within:border-[#FAF7F2]/60 focus-within:bg-[#62554B] transition-colors">
-            <Search className="w-[13.5px] h-[13.5px] text-[#C4B9AD] flex-shrink-0" />
+          <div className="w-[240px] md:w-[270px] h-9 bg-[#5A4F46] border border-[#6B5E53] rounded-full px-3.5 flex items-center gap-2 focus-within:border-[#FAF7F2]/60 focus-within:bg-[#62554B] transition-colors">
+            <Search className="w-[13.5px] h-[13.5px] text-[#D6CEC5] flex-shrink-0" />
             <input
               type="text"
-              value={searchValue}
+              value={displaySearch}
               onChange={handleSearch}
-              placeholder="Cari buku, klub, komunitas..."
-              className="w-full bg-transparent font-sans text-xs text-[#FAF7F2] placeholder-[#C4B9AD] focus:outline-none"
+              onKeyDown={handleSearchKeyDown}
+              placeholder="Cari buku..."
+              aria-label="Cari buku"
+              className="w-full bg-transparent font-sans text-xs text-[#FAF7F2] placeholder-[#D6CEC5] focus:outline-none"
             />
           </div>
 
-          {/* Button - Profil Pengguna */}
           <div className="relative">
             <button
               type="button"
               onClick={() => {
                 if (isLoggedIn) {
                   setProfileDropdownOpen(!profileDropdownOpen)
-                } else {
-                  if (onNavigateLogin) onNavigateLogin()
+                } else if (onNavigateLogin) {
+                  onNavigateLogin()
                 }
               }}
-              aria-label="Profil Pengguna"
+              aria-label={isLoggedIn ? 'Menu Akun' : 'Masuk ke Akun'}
               className="w-9 h-9 rounded-full bg-[#5A4F46] hover:bg-[#685B51] border border-[#6B5E53] flex items-center justify-center text-[#FAF7F2] transition-colors cursor-pointer shadow-sm overflow-hidden"
             >
               {isLoggedIn && userAvatar ? (
@@ -157,31 +195,41 @@ export default function Navbar({
               )}
             </button>
 
-            {/* Profile Dropdown for Logged-In User */}
             {isLoggedIn && profileDropdownOpen && (
-              <div className="absolute right-0 mt-2 w-48 bg-[#FAF7F2] border border-[#DFD5C7] rounded-xl shadow-xl py-1.5 z-50">
+              <div className="absolute right-0 mt-2 w-52 bg-[#FAF7F2] border border-[#DFD5C7] rounded-xl shadow-xl py-1.5 z-50">
                 <div className="px-4 py-2 border-b border-[#ECE7DF]">
-                  <p className="text-xs font-semibold text-[#2E2722]">{userName}</p>
-                  <p className="text-[11px] text-[#736E65]">Pembaca Aktif</p>
+                  <p className="text-xs font-semibold text-[#2E2722] truncate">
+                    {userName || 'Pembaca Bookly'}
+                  </p>
+                  <p className="text-[11px] text-[#575049]">
+                    {isAdmin ? 'Administrator' : 'Anggota Pembaca'}
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setProfileDropdownOpen(false)
-                    if (onNavigateProfile) onNavigateProfile()
-                  }}
-                  className="w-full px-4 py-2 text-left text-xs text-[#2E2722] hover:bg-[#EEE9E0] flex items-center gap-2 cursor-pointer transition-colors"
+                  onClick={() => handleNavClick(onNavigateProfile)}
+                  className="w-full px-4 py-2.5 text-left text-xs text-[#2E2722] hover:bg-[#EEE9E0] flex items-center gap-2 cursor-pointer transition-colors"
                 >
-                  <User className="w-3.5 h-3.5 text-[#736E65]" />
+                  <User className="w-3.5 h-3.5 text-[#575049]" />
                   <span>Lihat Profil</span>
                 </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick(onNavigateAdmin)}
+                    className="w-full px-4 py-2.5 text-left text-xs text-[#835418] font-medium hover:bg-[#EEE9E0] flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Panel Admin</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     setProfileDropdownOpen(false)
                     if (onLogout) onLogout()
                   }}
-                  className="w-full px-4 py-2 text-left text-xs text-red-600 hover:bg-red-50 flex items-center gap-2 border-t border-[#ECE7DF] cursor-pointer transition-colors"
+                  className="w-full px-4 py-2.5 text-left text-xs text-red-700 hover:bg-red-50 flex items-center gap-2 border-t border-[#ECE7DF] cursor-pointer transition-colors"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Keluar</span>
@@ -204,17 +252,19 @@ export default function Navbar({
         </div>
       </div>
 
-      {/* Mobile Menu Drawer */}
+      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="lg:hidden border-t border-[#5C4F46] bg-[#483E37] px-6 py-4 flex flex-col gap-4 shadow-xl">
-          <div className="w-full h-9 bg-[#5A4F46] border border-[#6B5E53] rounded-full px-3.5 flex items-center gap-2">
-            <Search className="w-4 h-4 text-[#C4B9AD] flex-shrink-0" />
+          <div className="w-full h-10 bg-[#5A4F46] border border-[#6B5E53] rounded-full px-3.5 flex items-center gap-2">
+            <Search className="w-4 h-4 text-[#D6CEC5] flex-shrink-0" />
             <input
               type="text"
-              value={searchValue}
+              value={displaySearch}
               onChange={handleSearch}
-              placeholder="Cari buku, klub, komunitas..."
-              className="w-full bg-transparent font-sans text-xs text-[#FAF7F2] placeholder-[#C4B9AD] focus:outline-none"
+              onKeyDown={handleSearchKeyDown}
+              placeholder="Cari buku..."
+              aria-label="Cari buku"
+              className="w-full bg-transparent font-sans text-xs text-[#FAF7F2] placeholder-[#D6CEC5] focus:outline-none"
             />
           </div>
 
@@ -222,7 +272,7 @@ export default function Navbar({
             <a
               href="#/"
               onClick={handleGoHome}
-              className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                 activeNav === 'home'
                   ? 'bg-[#FAF7F2] text-[#483E37] font-semibold'
                   : 'text-[#E2DDD5] hover:bg-white/10'
@@ -237,7 +287,7 @@ export default function Navbar({
                 e.preventDefault()
                 handleNavClick(onNavigateCatalog)
               }}
-              className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                 activeNav === 'catalog'
                   ? 'bg-[#FAF7F2] text-[#483E37] font-semibold'
                   : 'text-[#E2DDD5] hover:bg-white/10'
@@ -250,9 +300,9 @@ export default function Navbar({
               href="#/author"
               onClick={(e) => {
                 e.preventDefault()
-                handleNavClick(onNavigateAuthor)
+                handleNavClick(() => onNavigateAuthor && onNavigateAuthor())
               }}
-              className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                 activeNav === 'author'
                   ? 'bg-[#FAF7F2] text-[#483E37] font-semibold'
                   : 'text-[#E2DDD5] hover:bg-white/10'
@@ -265,9 +315,9 @@ export default function Navbar({
               href="#/community"
               onClick={(e) => {
                 e.preventDefault()
-                handleNavClick(onNavigateCommunity)
+                handleNavClick(() => onNavigateCommunity && onNavigateCommunity())
               }}
-              className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                 activeNav === 'community'
                   ? 'bg-[#FAF7F2] text-[#483E37] font-semibold'
                   : 'text-[#E2DDD5] hover:bg-white/10'
@@ -276,40 +326,64 @@ export default function Navbar({
               Komunitas
             </a>
 
-            {isLoggedIn ? (
+            {isAdmin && (
               <a
-                href="#/profile"
+                href="#/admin"
                 onClick={(e) => {
                   e.preventDefault()
-                  handleNavClick(onNavigateProfile)
+                  handleNavClick(onNavigateAdmin)
                 }}
-                className={`px-3 py-2 rounded-lg border-t border-[#5C4F46] mt-1 transition-colors cursor-pointer ${
-                  activeNav === 'profile'
+                className={`px-3 py-2.5 rounded-lg transition-colors cursor-pointer flex items-center gap-2 ${
+                  activeNav === 'admin'
                     ? 'bg-[#FAF7F2] text-[#483E37] font-semibold'
-                    : 'text-[#FAF7F2] hover:bg-white/10'
+                    : 'text-[#FABA75] hover:bg-white/10'
                 }`}
               >
-                Profil Saya
+                <Shield className="w-4 h-4" />
+                <span>Panel Admin</span>
               </a>
-            ) : (
-              <div className="flex gap-2 pt-2 border-t border-[#5C4F46] mt-1">
+            )}
+
+            {isLoggedIn ? (
+              <div className="flex flex-col gap-1 border-t border-[#5C4F46] pt-2 mt-1">
+                <a
+                  href="#/profile"
+                  onClick={(e) => {
+                    e.preventDefault()
+                    handleNavClick(onNavigateProfile)
+                  }}
+                  className={`px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                    activeNav === 'profile'
+                      ? 'bg-[#FAF7F2] text-[#483E37] font-semibold'
+                      : 'text-[#FAF7F2] hover:bg-white/10'
+                  }`}
+                >
+                  Profil Saya ({userName || 'Pembaca'})
+                </a>
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false)
-                    if (onNavigateLogin) onNavigateLogin()
+                    if (onLogout) onLogout()
                   }}
-                  className="flex-1 py-2 text-center text-xs font-medium text-[#FAF7F2] bg-white/15 hover:bg-white/20 rounded-lg cursor-pointer transition-colors"
+                  className="px-3 py-2.5 text-left text-xs text-red-200 hover:bg-white/10 rounded-lg cursor-pointer"
+                >
+                  Keluar
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-2 pt-2 border-t border-[#5C4F46] mt-1">
+                <button
+                  type="button"
+                  onClick={() => handleNavClick(onNavigateLogin)}
+                  className="flex-1 min-h-[44px] py-2 text-center text-xs font-medium text-[#FAF7F2] bg-white/15 hover:bg-white/20 rounded-lg cursor-pointer transition-colors"
                 >
                   Masuk
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false)
-                    if (onNavigateRegister) onNavigateRegister()
-                  }}
-                  className="flex-1 py-2 text-center text-xs font-semibold text-[#483E37] bg-[#FAF7F2] hover:bg-white rounded-lg cursor-pointer transition-colors"
+                  onClick={() => handleNavClick(onNavigateRegister)}
+                  className="flex-1 min-h-[44px] py-2 text-center text-xs font-semibold text-[#483E37] bg-[#FAF7F2] hover:bg-white rounded-lg cursor-pointer transition-colors"
                 >
                   Daftar
                 </button>

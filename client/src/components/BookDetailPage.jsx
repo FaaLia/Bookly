@@ -1,769 +1,617 @@
-import React, { useState, useEffect } from 'react'
-import { reviewsApi, favoritesApi, readingListApi } from '../services/api'
+import React, { useState, useEffect, useMemo } from 'react'
+import { booksApi, reviewsApi, favoritesApi, readingListApi, isAuthenticated } from '../services/api'
+import BookCover from './BookCover'
 import {
   ChevronRight,
   Bookmark,
   Share2,
-  BookOpen,
-  ThumbsUp,
-  AlertCircle,
   MessageSquarePlus,
   Check,
   X,
-  Heart,
-  Calendar,
-  Layers,
-  Building,
-  Hash,
-  Eye,
-  EyeOff,
   User,
-  ArrowLeft,
-  ArrowRight,
-  Type
+  Trash2,
+  Edit3
 } from 'lucide-react'
-import { BOOK_DETAILS } from '../data/mockData'
 
-export default function BookDetailPage({ 
-  book = BOOK_DETAILS, 
-  onNavigateHome, 
+const REVIEWS_PER_PAGE = 5
+
+export default function BookDetailPage({
+  bookId,
+  isLoggedIn = false,
+  currentUser = null,
+  onNavigateHome,
+  onNavigateCatalog,
   onNavigateCategory,
-  onNavigateRegister,
-  onNavigateAuthor 
+  onNavigateLogin,
+  onNavigateAuthor
 }) {
-  // Reading status state
-  const [readingStatus, setReadingStatus] = useState('want_to_read') // 'want_to_read', 'reading', 'finished'
+  const [book, setBook] = useState(null)
+  const [loading, setLoading] = useState(Boolean(bookId))
+  const [error, setError] = useState('')
+  const [readingStatus, setReadingStatus] = useState('want_to_read')
+  const [inReadingList, setInReadingList] = useState(false)
   const [isSaved, setIsSaved] = useState(false)
   const [toastMessage, setToastMessage] = useState('')
 
-  // Sub-sub page state: Reading Room (Ruang Baca Cuplikan Bab Perdana)
-  const [showReadingRoom, setShowReadingRoom] = useState(false)
-  const [readerFontSize, setReaderFontSize] = useState('normal') // 'sm' | 'normal' | 'lg'
-  const [readerTheme, setReaderTheme] = useState('cream') // 'cream' | 'ivory' | 'sepia' | 'dark'
-  const [readerBookmark, setReaderBookmark] = useState(false)
-
-  // Reviews state
-  const [reviewsList, setReviewsList] = useState(book.reviews || [])
+  const [reviewsList, setReviewsList] = useState([])
   const [sortBy, setSortBy] = useState('newest')
-  const [showSpoilers, setShowSpoilers] = useState(false)
-  const [revealedSpoilers, setRevealedSpoilers] = useState({})
   const [currentPage, setCurrentPage] = useState(1)
 
-  // Write Review Modal state
   const [showReviewModal, setShowReviewModal] = useState(false)
-  const [newReview, setNewReview] = useState({
-    name: '',
-    rating: 5,
-    content: '',
-    hasSpoiler: false,
-  })
+  const [editingReviewId, setEditingReviewId] = useState(null)
+  const [newReview, setNewReview] = useState({ rating: 5, content: '' })
+  const [submittingReview, setSubmittingReview] = useState(false)
 
-  // Show temporary toast notification
+  useEffect(() => {
+    let active = true
+    if (!bookId) {
+      setBook(null)
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    setError('')
+    setCurrentPage(1)
+
+    Promise.all([
+      booksApi.getBookDetail(bookId),
+      reviewsApi.getBookReviews(bookId)
+    ])
+      .then(([detail, revRes]) => {
+        if (!active) return
+        setBook(detail)
+        setReviewsList(revRes?.reviews || [])
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Gagal memuat detail buku.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    if (isLoggedIn || isAuthenticated()) {
+      favoritesApi
+        .getFavorites()
+        .then((res) => {
+          if (!active) return
+          const found = (res?.favorites || []).some(
+            (f) => f.api_book_id === bookId || String(f.book_id) === String(bookId)
+          )
+          setIsSaved(found)
+        })
+        .catch(() => {})
+
+      readingListApi
+        .getReadingList()
+        .then((res) => {
+          if (!active) return
+          const found = (res?.reading_list || []).find(
+            (r) => r.api_book_id === bookId || String(r.book_id) === String(bookId)
+          )
+          if (found) {
+            setInReadingList(true)
+            setReadingStatus(found.reading_status || 'want_to_read')
+          } else {
+            setInReadingList(false)
+            setReadingStatus('want_to_read')
+          }
+        })
+        .catch(() => {})
+    } else {
+      setIsSaved(false)
+      setInReadingList(false)
+      setReadingStatus('want_to_read')
+    }
+
+    return () => {
+      active = false
+    }
+  }, [bookId, isLoggedIn])
+
+  useEffect(() => {
+    if (!showReviewModal) return
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowReviewModal(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showReviewModal])
+
   const showToast = (msg) => {
     setToastMessage(msg)
-    setTimeout(() => {
-      setToastMessage('')
-    }, 3200)
+    setTimeout(() => setToastMessage(''), 3200)
   }
 
-  // Handle Save / Bookmark button
-  const handleToggleSave = () => {
-    const nextSaved = !isSaved
-    setIsSaved(nextSaved)
-    showToast(nextSaved ? 'Buku berhasil disimpan ke rak pribadimu.' : 'Buku dihapus dari rak.')
+  const refreshBookAndReviews = async (targetApiBookId) => {
+    const [revRes, detail] = await Promise.all([
+      reviewsApi.getBookReviews(targetApiBookId),
+      booksApi.getBookDetail(targetApiBookId)
+    ])
+    setReviewsList(revRes?.reviews || [])
+    if (detail) setBook(detail)
   }
 
-  // Handle Share button
+  const handleToggleSave = async () => {
+    if (!isLoggedIn && !isAuthenticated()) {
+      showToast('Silakan masuk terlebih dahulu untuk menyimpan favorit.')
+      if (onNavigateLogin) setTimeout(onNavigateLogin, 700)
+      return
+    }
+    try {
+      if (isSaved && book?.book_id) {
+        await favoritesApi.removeFavorite(book.book_id)
+        setIsSaved(false)
+        showToast('Buku dihapus dari favorit.')
+      } else {
+        await favoritesApi.addFavorite({
+          bookId: book?.book_id,
+          apiBookId: book?.api_book_id || bookId
+        })
+        setIsSaved(true)
+        showToast('Buku disimpan ke favorit.')
+      }
+    } catch (err) {
+      showToast(err.message || 'Gagal memperbarui favorit.')
+    }
+  }
+
   const handleShare = () => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(window.location.href)
+      showToast('Tautan buku disalin ke papan klip.')
     }
-    showToast('Tautan buku berhasil disalin ke papan klip.')
   }
 
-  // Handle change reading status
-  const handleChangeReadingStatus = (status) => {
-    setReadingStatus(status)
-    const labels = {
-      want_to_read: 'Disimpan ke "Ingin Dibaca"',
-      reading: 'Ditandai "Sedang Dibaca"',
-      finished: 'Ditandai "Selesai Dibaca"',
+  const handleChangeReadingStatus = async (status) => {
+    if (!isLoggedIn && !isAuthenticated()) {
+      showToast('Silakan masuk terlebih dahulu untuk menyimpan daftar bacaan.')
+      if (onNavigateLogin) setTimeout(onNavigateLogin, 700)
+      return
     }
-    showToast(labels[status] || 'Status diperbarui.')
+    try {
+      if (inReadingList && book?.book_id) {
+        await readingListApi.updateStatus(book.book_id, status)
+      } else {
+        await readingListApi.addToList({
+          bookId: book?.book_id,
+          apiBookId: book?.api_book_id || bookId,
+          readingStatus: status
+        })
+        setInReadingList(true)
+      }
+      setReadingStatus(status)
+      const labels = {
+        want_to_read: 'Disimpan ke "Ingin Dibaca".',
+        reading: 'Ditandai "Sedang Dibaca".',
+        finished: 'Ditandai "Selesai Dibaca".'
+      }
+      showToast(labels[status] || 'Status membaca diperbarui.')
+    } catch (err) {
+      showToast(err.message || 'Gagal memperbarui status membaca.')
+    }
   }
 
-  // Handle Helpful / Likes on review
-  const handleLikeReview = (reviewId) => {
-    setReviewsList((prev) =>
-      prev.map((r) => (r.id === reviewId ? { ...r, likes: r.likes + 1, userLiked: true } : r))
-    )
-    showToast('Terima kasih atas tanggapan Anda!')
+  const openCreateReviewModal = () => {
+    if (!isLoggedIn && !isAuthenticated()) {
+      showToast('Silakan masuk terlebih dahulu untuk menulis ulasan.')
+      if (onNavigateLogin) setTimeout(onNavigateLogin, 700)
+      return
+    }
+    setEditingReviewId(null)
+    setNewReview({ rating: 5, content: '' })
+    setShowReviewModal(true)
   }
 
-  // Toggle reveal spoiler for specific review
-  const toggleRevealSpoiler = (reviewId) => {
-    setRevealedSpoilers((prev) => ({
-      ...prev,
-      [reviewId]: !prev[reviewId],
-    }))
+  const openEditReviewModal = (rev) => {
+    setEditingReviewId(rev.review_id || rev.id)
+    setNewReview({ rating: rev.rating, content: rev.content || '' })
+    setShowReviewModal(true)
   }
 
-  // Handle Review submission
-  const handleSubmitReview = (e) => {
+  const handleSubmitReview = async (e) => {
     e.preventDefault()
-    if (!newReview.name.trim() || !newReview.content.trim()) return
-
-    const created = {
-      id: `rev-${Date.now()}`,
-      name: newReview.name.trim(),
-      role: 'PEMBACA TERVERIFIKASI',
-      avatar: newReview.name.trim().charAt(0).toUpperCase() || 'P',
-      rating: newReview.rating,
-      date: 'Baru saja',
-      content: newReview.content.trim(),
-      likes: 0,
-      hasSpoiler: newReview.hasSpoiler,
-      spoilerLabel: 'MENGANDUNG SPOILER',
+    if (!isLoggedIn && !isAuthenticated()) {
+      if (onNavigateLogin) onNavigateLogin()
+      return
     }
-
-    setReviewsList([created, ...reviewsList])
-    setShowReviewModal(false)
-    setNewReview({ name: '', rating: 5, content: '', hasSpoiler: false })
-    showToast('Ulasan Anda telah berhasil diterbitkan!')
+    setSubmittingReview(true)
+    try {
+      if (editingReviewId) {
+        await reviewsApi.updateReview(editingReviewId, {
+          rating: newReview.rating,
+          reviewText: newReview.content.trim()
+        })
+        showToast('Ulasan diperbarui.')
+      } else {
+        await reviewsApi.createReview({
+          bookId: book?.book_id,
+          apiBookId: book?.api_book_id || bookId,
+          rating: newReview.rating,
+          reviewText: newReview.content.trim()
+        })
+        showToast('Ulasan diterbitkan.')
+      }
+      await refreshBookAndReviews(book?.api_book_id || bookId)
+      setShowReviewModal(false)
+      setEditingReviewId(null)
+      setNewReview({ rating: 5, content: '' })
+    } catch (err) {
+      showToast(err.message || 'Gagal menyimpan ulasan.')
+    } finally {
+      setSubmittingReview(false)
+    }
   }
 
-  // Filter and sort reviews
-  const sortedReviews = [...reviewsList].sort((a, b) => {
-    if (sortBy === 'highest') return b.rating - a.rating
-    if (sortBy === 'lowest') return a.rating - b.rating
-    if (sortBy === 'helpful') return b.likes - a.likes
-    return 0 // default order (newest)
-  })
+  const handleDeleteReview = async (reviewId) => {
+    try {
+      await reviewsApi.deleteReview(reviewId)
+      await refreshBookAndReviews(book?.api_book_id || bookId)
+      showToast('Ulasan dihapus.')
+    } catch (err) {
+      showToast(err.message || 'Gagal menghapus ulasan.')
+    }
+  }
+
+  const ratingDistribution = useMemo(() => {
+    const total = reviewsList.length
+    if (total === 0) return []
+    return [5, 4, 3, 2, 1].map((stars) => {
+      const count = reviewsList.filter((r) => Number(r.rating) === stars).length
+      return {
+        stars,
+        count,
+        percentage: Math.round((count / total) * 100)
+      }
+    })
+  }, [reviewsList])
+
+  const sortedReviews = useMemo(() => {
+    const copy = [...reviewsList]
+    if (sortBy === 'highest') copy.sort((a, b) => b.rating - a.rating)
+    else if (sortBy === 'lowest') copy.sort((a, b) => a.rating - b.rating)
+    return copy
+  }, [reviewsList, sortBy])
+
+  const totalReviewPages = Math.max(1, Math.ceil(sortedReviews.length / REVIEWS_PER_PAGE))
+  const pagedReviews = sortedReviews.slice(
+    (currentPage - 1) * REVIEWS_PER_PAGE,
+    currentPage * REVIEWS_PER_PAGE
+  )
+
+  if (loading) {
+    return (
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <div className="h-96 rounded-xl bg-[#ECE7DF]/70 animate-pulse" />
+      </div>
+    )
+  }
+
+  if (error || !book) {
+    return (
+      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center">
+        <h1 className="font-serif text-3xl text-[#483E37] mb-3">
+          {error ? 'Gagal Memuat Buku' : 'Buku Tidak Ditemukan'}
+        </h1>
+        <p className="text-sm text-[#424844] mb-6">
+          {error || 'Data buku tidak tersedia atau tidak ditemukan di server.'}
+        </p>
+        <button
+          type="button"
+          onClick={onNavigateCatalog || onNavigateHome}
+          className="px-5 py-2.5 bg-[#483E37] text-white rounded-lg text-sm font-medium cursor-pointer"
+        >
+          Kembali ke Katalog
+        </button>
+      </div>
+    )
+  }
+
+  const primaryCategory = book.categories?.[0] || book.category || null
 
   return (
     <div className="w-full bg-[#FCF9F3] text-[#1C1C18] antialiased">
-      
-      {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#483E37] text-white px-5 py-3.5 rounded-lg shadow-xl flex items-center gap-3 font-sans text-sm animate-fade-in border border-[#FABA75]/30">
+        <div className="fixed bottom-6 right-6 z-50 bg-[#483E37] text-white px-5 py-3.5 rounded-lg shadow-xl flex items-center gap-3 font-sans text-sm border border-[#FABA75]/30">
           <Check className="w-4 h-4 text-[#FABA75] flex-shrink-0" />
           <span>{toastMessage}</span>
-          <button 
-            type="button" 
-            onClick={() => setToastMessage('')}
-            className="ml-2 text-white/60 hover:text-white"
-          >
+          <button type="button" onClick={() => setToastMessage('')} className="ml-2 text-white/70 hover:text-white">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Main Container: 1280px max width */}
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20">
-        
-        {/* ========================================================================= */}
-        {/* SUB-SUB PAGE: RUANG BACA CUPLIKAN BAB PERDANA                             */}
-        {/* ========================================================================= */}
-        {showReadingRoom ? (
-          <div className="w-full pb-16 animate-fade-in">
-            {/* 4-Level Breadcrumb */}
-            <nav aria-label="Breadcrumb" className="py-4 mb-6 border-b border-[#ECE4D8]">
-              <ol className="flex flex-wrap items-center gap-2 font-sans text-xs text-[#737973]">
-                <li>
-                  <button type="button" onClick={onNavigateHome} className="hover:text-[#483E37] cursor-pointer">
-                    Beranda
-                  </button>
-                </li>
-                <li><ChevronRight className="w-3.5 h-3.5 text-[#C2C8C2]" /></li>
-                <li>
-                  <button type="button" onClick={() => setShowReadingRoom(false)} className="hover:text-[#483E37] cursor-pointer">
-                    {book.category || 'Fiksi Sastra'}
-                  </button>
-                </li>
-                <li><ChevronRight className="w-3.5 h-3.5 text-[#C2C8C2]" /></li>
-                <li>
-                  <button type="button" onClick={() => setShowReadingRoom(false)} className="hover:text-[#483E37] cursor-pointer truncate max-w-[200px]">
-                    {book.title}
-                  </button>
-                </li>
-                <li><ChevronRight className="w-3.5 h-3.5 text-[#C2C8C2]" /></li>
-                <li className="font-semibold text-[#483E37]">
-                  Cuplikan Bab 1
-                </li>
-              </ol>
-            </nav>
-
-            {/* Back Button */}
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-              <button
-                type="button"
-                onClick={() => setShowReadingRoom(false)}
-                className="inline-flex items-center gap-2 text-xs font-semibold text-[#483E37] hover:text-[#2E2722] px-3.5 py-1.5 rounded-lg bg-[#EAE2DC] hover:bg-[#D6C8BE] transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Kembali ke Detail Buku "{book.title}"</span>
-              </button>
-
-              {/* Reader Controls Toolbar */}
-              <div className="flex flex-wrap items-center gap-3 bg-white p-2 rounded-xl border border-[#DFD5C7] shadow-xs text-xs">
-                {/* Font Size */}
-                <div className="flex items-center gap-1 border-r border-[#ECE4D8] pr-3">
-                  <Type className="w-3.5 h-3.5 text-[#8C7767] mr-1" />
-                  <button
-                    type="button"
-                    onClick={() => setReaderFontSize('sm')}
-                    className={`px-2 py-0.5 rounded text-xs font-semibold ${readerFontSize === 'sm' ? 'bg-[#483E37] text-white' : 'text-[#737973] hover:text-[#483E37]'}`}
-                  >
-                    A-
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReaderFontSize('normal')}
-                    className={`px-2 py-0.5 rounded text-xs font-semibold ${readerFontSize === 'normal' ? 'bg-[#483E37] text-white' : 'text-[#737973] hover:text-[#483E37]'}`}
-                  >
-                    A
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReaderFontSize('lg')}
-                    className={`px-2 py-0.5 rounded text-xs font-semibold ${readerFontSize === 'lg' ? 'bg-[#483E37] text-white' : 'text-[#737973] hover:text-[#483E37]'}`}
-                  >
-                    A+
-                  </button>
-                </div>
-
-                {/* Paper Themes */}
-                <div className="flex items-center gap-1.5 border-r border-[#ECE4D8] pr-3">
-                  <button
-                    type="button"
-                    onClick={() => setReaderTheme('cream')}
-                    className={`w-5 h-5 rounded-full border ${readerTheme === 'cream' ? 'ring-2 ring-[#483E37]' : ''} bg-[#FAF7F2] border-[#DFD5C7]`}
-                    title="Nuansa Krem Alami"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setReaderTheme('ivory')}
-                    className={`w-5 h-5 rounded-full border ${readerTheme === 'ivory' ? 'ring-2 ring-[#483E37]' : ''} bg-[#FFFDF9] border-[#DFD5C7]`}
-                    title="Warm Ivory"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setReaderTheme('sepia')}
-                    className={`w-5 h-5 rounded-full border ${readerTheme === 'sepia' ? 'ring-2 ring-[#483E37]' : ''} bg-[#F4ECE1] border-[#D6C8BE]`}
-                    title="Sepia Klasik"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setReaderTheme('dark')}
-                    className={`w-5 h-5 rounded-full border ${readerTheme === 'dark' ? 'ring-2 ring-white' : ''} bg-[#2E2722] border-[#483E37]`}
-                    title="Dark Taupe"
-                  />
-                </div>
-
-                {/* Bookmark Toggle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReaderBookmark(!readerBookmark)
-                    showToast(readerBookmark ? 'Tanda baca dilepas.' : 'Halaman cuplikan ditandai!')
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    readerBookmark ? 'bg-[#483E37] text-white' : 'hover:bg-[#FAF7F2] text-[#483E37]'
-                  }`}
-                >
-                  <Bookmark className="w-3 h-3" />
-                  <span>{readerBookmark ? 'Ditandai' : 'Beri Tanda'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Reading Manuscript Card */}
-            <article className={`max-w-3xl mx-auto p-8 sm:p-14 rounded-2xl border shadow-sm transition-colors ${
-              readerTheme === 'cream'
-                ? 'bg-[#FAF7F2] text-[#2E2722] border-[#ECE4D8]'
-                : readerTheme === 'ivory'
-                ? 'bg-[#FFFDF9] text-[#1C1C18] border-[#DFD5C7]'
-                : readerTheme === 'sepia'
-                ? 'bg-[#F4ECE1] text-[#3D342E] border-[#D6C8BE]'
-                : 'bg-[#2E2722] text-[#FAF7F2] border-[#483E37]'
-            }`}>
-              {/* Chapter Header */}
-              <div className="text-center pb-8 mb-8 border-b border-current/15">
-                <span className="text-[11px] font-sans font-semibold uppercase tracking-widest opacity-60 block mb-2">
-                  Cuplikan Resmi • Bab 1
-                </span>
-                <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-tight mb-2">
-                  Mercusuar di Ujung Northumberland
-                </h1>
-                <p className="font-serif italic text-sm opacity-75">
-                  Dari novel {book.title} oleh {book.author}
-                </p>
-                <div className="text-xs font-sans opacity-50 mt-3">
-                  Estimasi waktu baca: ~8 menit • Hak Cipta Terlindungi
-                </div>
-              </div>
-
-              {/* Chapter Prose Text */}
-              <div className={`space-y-6 font-serif leading-relaxed ${
-                readerFontSize === 'sm' ? 'text-sm sm:text-base' : readerFontSize === 'lg' ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'
-              }`}>
-                <p>
-                  <span className="float-left text-5xl sm:text-6xl font-serif font-semibold leading-none pr-3 pt-1 text-[#835418]">
-                    A
-                  </span>
-                  ir laut selalu memiliki cara tersendiri untuk membisikkan masa lalu. Ketika aku pertama kali menjejakkan kaki di mercusuar tua Northumberland setelah tiga dekade kepergian, angin dingin menyambutku dengan bau garam dan lumut basah yang tak pernah lekang oleh pergantian zaman.
-                </p>
-
-                <p>
-                  Dinding batu granit setinggi empat puluh meter itu tampak seperti penjaga sunyi yang sengaja dilupakan peradaban modern. Ayahku biasa menghabiskan malam di puncak lentera, memutar tuas mekanis perunggu sambil mencatat arus gelombang di buku log bersampul kulit rusa tebal. Bagi beliau, ombak bukanlah deru bising, melainkan detak nadi bumi yang sedang menghela napas panjang.
-                </p>
-
-                {/* Embedded Pull Quote */}
-                <blockquote className="my-8 py-4 px-6 border-l-3 border-[#835418] bg-black/5 rounded-r-xl italic text-lg sm:text-xl leading-relaxed">
-                  “Arsitektur bukan sekadar batu dan semen, melainkan cara kita memeluk kesunyian di antara reruntuhan waktu.”
-                </blockquote>
-
-                <p>
-                  Setiap anak tangga spiral memiliki bunyi deritnya masing-masing. Di anak tangga ketujuh belas, ada goresan pisau lipat kecil yang kubuat saat usiaku sembilan tahun—sebuah garis penanda tinggi badanku di penghujung musim panas tahun 1994, tepat beberapa pekan sebelum badai musim gugur merenggut kapal kargo paman dari perairan teluk.
-                </p>
-
-                <p>
-                  Di atas meja kerja tua lantai tiga, debu halus menutupi peta-peta maritim dan jangka perunggu peninggalan kakek. Ketika tanganku menyentuh kaca lentera raksasa yang menatap samudera lepas, suara deburan ombak di bawah sana terdengar seperti bisikan sunyi yang meminta agar aku tidak melarikan diri lagi dari tanah kelahiranku.
-                </p>
-              </div>
-
-              {/* Curator Margin Note */}
-              <div className="mt-12 p-5 rounded-xl border border-current/20 bg-current/5 font-sans text-xs space-y-1">
-                <span className="font-semibold uppercase tracking-wider block opacity-80">
-                  Catatan Kurator Bookly:
-                </span>
-                <p className="opacity-90 leading-relaxed font-serif italic text-sm">
-                  "Kekuatan bab pembuka ini terletak pada kemampuan narator mengikat geografi fisik lanskap Northumberland dengan ruang batin kehilangan. Salah satu pembuka novel paling memukau dekade ini."
-                </p>
-              </div>
-
-              {/* Reader Action Footer */}
-              <div className="mt-12 pt-6 border-t border-current/15 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans text-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowReadingRoom(false)}
-                  className="inline-flex items-center gap-1.5 font-semibold text-[#835418] hover:underline cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Selesai Membaca &amp; Kembali ke Info Buku</span>
-                </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleChangeReadingStatus('reading')
-                      showToast('Buku ini telah ditambahkan ke rak "Sedang Dibaca"!')
-                    }}
-                    className="px-4 py-2 rounded-lg bg-[#483E37] text-white font-medium hover:bg-[#3D342E] transition-colors cursor-pointer"
-                  >
-                    Tandai Sedang Dibaca
-                  </button>
-                </div>
-              </div>
-            </article>
-          </div>
-        ) : (
-          /* ========================================================================= */
-          /* TAMPILAN DETAIL BUKU UTAMA (LEVEL 2)                                      */
-          /* ========================================================================= */
-          <>
-        {/* ========================================================================= */}
-        {/* 1. BREADCRUMB NAVIGATION                                                  */}
-        {/* ========================================================================= */}
         <nav aria-label="Breadcrumb" className="py-4 mb-6">
           <ol className="flex flex-wrap items-center gap-2 font-sans text-xs sm:text-[13px] text-[#424844]">
             <li>
-              <button 
-                type="button" 
-                onClick={onNavigateHome}
-                className="hover:text-[#483E37] transition-colors cursor-pointer"
-              >
+              <button type="button" onClick={onNavigateHome} className="hover:text-[#483E37] transition-colors cursor-pointer">
                 Beranda
               </button>
             </li>
+            <li><ChevronRight className="w-3.5 h-3.5 text-[#424844]/60" /></li>
             <li>
-              <ChevronRight className="w-3.5 h-3.5 text-[#424844]/60" />
+              <button
+                type="button"
+                onClick={onNavigateCatalog || onNavigateHome}
+                className="hover:text-[#483E37] transition-colors cursor-pointer"
+              >
+                Katalog
+              </button>
             </li>
-            <li>
-              <a href="#collections" className="hover:text-[#483E37] transition-colors">
-                Koleksi
-              </a>
-            </li>
-            <li>
-              <ChevronRight className="w-3.5 h-3.5 text-[#424844]/60" />
-            </li>
-            <li>
-              <span className="hover:text-[#483E37] transition-colors">
-                {book.category || 'Fiksi Sastra'}
-              </span>
-            </li>
-            <li>
-              <ChevronRight className="w-3.5 h-3.5 text-[#424844]/60" />
-            </li>
-            <li className="font-medium text-[#1C1C18] truncate max-w-[200px] sm:max-w-none">
-              {book.title}
-            </li>
+            {primaryCategory && (
+              <>
+                <li><ChevronRight className="w-3.5 h-3.5 text-[#424844]/60" /></li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateCategory && onNavigateCategory(primaryCategory)}
+                    className="hover:text-[#483E37] transition-colors cursor-pointer"
+                  >
+                    {primaryCategory}
+                  </button>
+                </li>
+              </>
+            )}
+            <li><ChevronRight className="w-3.5 h-3.5 text-[#424844]/60" /></li>
+            <li className="font-medium text-[#1C1C18] truncate max-w-[200px] sm:max-w-none">{book.title}</li>
           </ol>
         </nav>
 
-
-        {/* ========================================================================= */}
-        {/* 2. UPPER SECTION: BOOK OVERVIEW                                           */}
-        {/* ========================================================================= */}
-        <section aria-label="Book Overview" className="mb-20">
+        <section aria-label="Book Overview" className="mb-16">
           <div className="flex flex-col lg:flex-row items-start gap-10 lg:gap-14">
-            
-            {/* ----------------- LEFT: Book Cover & Quick Actions ----------------- */}
             <div className="w-full lg:w-[380px] flex-shrink-0 flex flex-col items-center">
-              
-              {/* Cover Card Box with #F6F3ED Background & Shadow */}
               <div className="relative w-full bg-[#F6F3ED] rounded-lg shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/30 p-8 sm:p-10 flex flex-col items-center">
-                
-                {/* Availability Badge on Top Right */}
-                <div className="absolute top-4 right-4 px-3 py-1 bg-[#EAE2DC] rounded-full">
-                  <span className="font-sans font-medium text-[11px] tracking-[0.55px] uppercase text-[#2E2722]">
-                    {book.availability || 'TERSEDIA'}
-                  </span>
-                </div>
-
-                {/* 3D-styled Elevated Book Cover */}
-                <div className="relative w-[220px] sm:w-[256px] h-[330px] sm:h-[384px] bg-[#E5E2DC] rounded shadow-[0px_25px_50px_-12px_rgba(0,0,0,0.25)] overflow-hidden group">
-                  <img
-                    src={book.coverImage}
-                    alt={book.title}
-                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                  />
-                  {/* Spine Shadow Vignette */}
+                <div className="relative w-[220px] sm:w-[256px] h-[330px] sm:h-[384px] bg-[#E5E2DC] rounded shadow-[0px_25px_50px_-12px_rgba(0,0,0,0.25)] overflow-hidden">
+                  <BookCover src={book.coverImage} alt={book.title} className="w-full h-full object-cover" />
                   <div className="absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-black/25 via-black/10 to-transparent pointer-events-none" />
                 </div>
 
-                {/* Two Quick Action Buttons Below Cover */}
                 <div className="grid grid-cols-2 gap-3 w-full mt-8">
-                  {/* Button 1: Simpan ke Rak / Tambah ke Daftar */}
                   <button
                     type="button"
                     onClick={handleToggleSave}
-                    className={`h-[68px] px-3 py-2 bg-[#FCF9F3] hover:bg-white border rounded transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer text-center group ${
+                    className={`min-h-[60px] px-3 py-2 bg-[#FCF9F3] hover:bg-white border rounded transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer text-center ${
                       isSaved ? 'border-[#483E37] bg-white shadow-sm' : 'border-[#C2C8C2]'
                     }`}
                   >
-                    <Bookmark 
-                      className={`w-4 h-4 transition-colors ${
-                        isSaved ? 'fill-[#483E37] text-[#483E37]' : 'text-[#1C1C18] group-hover:text-[#483E37]'
-                      }`} 
-                    />
-                    <span className="font-sans font-medium text-xs sm:text-[13px] tracking-[0.65px] text-[#1C1C18] leading-tight">
-                      {isSaved ? 'Tersimpan di Rak' : 'Tambah ke Daftar'}
+                    <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-[#483E37] text-[#483E37]' : 'text-[#1C1C18]'}`} />
+                    <span className="font-sans font-medium text-xs text-[#1C1C18] leading-tight">
+                      {isSaved ? 'Favorit Tersimpan' : 'Tambah ke Favorit'}
                     </span>
                   </button>
 
-                  {/* Button 2: Bagikan Buku */}
                   <button
                     type="button"
                     onClick={handleShare}
-                    className="h-[68px] px-3 py-2 bg-[#FCF9F3] hover:bg-white border border-[#C2C8C2] rounded transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer text-center group hover:border-[#483E37]/60"
+                    className="min-h-[60px] px-3 py-2 bg-[#FCF9F3] hover:bg-white border border-[#C2C8C2] rounded transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer text-center hover:border-[#483E37]/60"
                   >
-                    <Share2 className="w-4 h-4 text-[#1C1C18] group-hover:text-[#483E37] transition-colors" />
-                    <span className="font-sans font-medium text-xs sm:text-[13px] tracking-[0.65px] text-[#1C1C18] leading-tight">
+                    <Share2 className="w-4 h-4 text-[#1C1C18]" />
+                    <span className="font-sans font-medium text-xs text-[#1C1C18] leading-tight">
                       Bagikan Buku
                     </span>
                   </button>
                 </div>
-
               </div>
 
-              {/* Reading Status Selector Dropdown */}
               <div className="w-full mt-4 bg-[#F6F3ED] border border-[#C2C8C2]/30 rounded-lg p-3 flex items-center justify-between text-xs font-sans">
-                <span className="text-[#424844] font-medium">Status Membaca:</span>
+                <label htmlFor="reading-status-select" className="text-[#424844] font-medium">
+                  Status Membaca:
+                </label>
                 <select
+                  id="reading-status-select"
                   value={readingStatus}
                   onChange={(e) => handleChangeReadingStatus(e.target.value)}
-                  className="bg-[#FCF9F3] border border-[#C2C8C2]/60 rounded px-2.5 py-1.5 text-[#483E37] font-medium focus:outline-none focus:border-[#483E37] cursor-pointer"
+                  className="min-h-[38px] bg-[#FCF9F3] border border-[#C2C8C2]/60 rounded px-2.5 py-1.5 text-[#483E37] font-medium focus:outline-none focus:border-[#483E37] cursor-pointer"
                 >
                   <option value="want_to_read">Ingin Dibaca</option>
                   <option value="reading">Sedang Dibaca</option>
                   <option value="finished">Selesai Dibaca</option>
                 </select>
               </div>
-
             </div>
 
-
-            {/* ----------------- RIGHT: Details & Synopsis ----------------- */}
             <div className="flex-1 w-full flex flex-col">
-              
-              {/* Badges Row */}
               <div className="flex flex-wrap items-center gap-2 mb-3">
-                <span className="px-3 py-1 bg-[#EAE2DC] rounded-full font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#2E2722]">
-                  {book.badges ? book.badges[0] : 'FIKSI SASTRA'}
-                </span>
-                <span className="px-3 py-1 bg-[#EEDCD5] rounded-full font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#6D605A]">
-                  {book.badges && book.badges[1] ? book.badges[1] : 'BESTSELLER'}
-                </span>
-                <span className="px-3 py-1 bg-[#F0EEE8] rounded-full font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844]">
-                  {book.format || 'HARDCOVER'}
-                </span>
+                {(book.categories || []).map((cat, idx) => (
+                  <span
+                    key={idx}
+                    className="px-3 py-1 bg-[#EAE2DC] rounded-full font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#2E2722]"
+                  >
+                    {cat}
+                  </span>
+                ))}
+                {book.rating_source && (
+                  <span className="px-3 py-1 bg-[#F0EEE8] rounded-full font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844]">
+                    Sumber Rating: {book.rating_source === 'google' ? 'Google Books' : 'Bookly'}
+                  </span>
+                )}
               </div>
 
-              {/* Book Title */}
               <h1 className="font-serif font-medium text-3xl sm:text-4xl lg:text-[42px] lg:leading-[48px] text-[#483E37] tracking-tight mb-2">
                 {book.title}
               </h1>
 
-              {/* Author */}
-              <p className="font-sans font-normal text-base sm:text-lg text-[#424844] mb-6">
-                Oleh <span className="text-[#1C1C18] font-medium">{book.author}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const slug = book.author === 'Julian Cross' || book.author === 'Valerie Vance' ? 'julian-cross' : 'julian-cross'
-                    if (onNavigateAuthor) onNavigateAuthor(slug)
-                  }}
-                  className="inline-flex items-center gap-1.5 ml-3 px-3 py-1 text-xs font-semibold rounded-lg bg-[#FAF7F2] hover:bg-[#EFE8DD] border border-[#DFD5C7] text-[#483E37] transition-colors cursor-pointer shadow-xs"
-                >
-                  <User className="w-3.5 h-3.5 text-[#835418]" />
-                  <span>Lihat Profil Penulis</span>
-                </button>
-              </p>
+              <div className="font-sans font-normal text-base sm:text-lg text-[#424844] mb-6 flex flex-wrap items-center gap-3">
+                <span>
+                  Oleh <span className="text-[#1C1C18] font-medium">{book.author}</span>
+                </span>
+                {(book.authorId || book.authors?.[0]) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetAuthor = book.authorId || book.authors?.[0] || book.author
+                      if (onNavigateAuthor && targetAuthor) onNavigateAuthor(targetAuthor)
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#FAF7F2] hover:bg-[#EFE8DD] border border-[#DFD5C7] text-[#483E37] transition-colors cursor-pointer"
+                  >
+                    <User className="w-3.5 h-3.5 text-[#835418]" />
+                    <span>Lihat Profil Penulis</span>
+                  </button>
+                )}
+              </div>
 
-              {/* Metadata Grid (Halaman, Penerbit, Terbit, ISBN) */}
-              <div className="py-4 my-2 border-y border-[#C2C8C2]/30 grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
-                {/* Halaman */}
-                <div className="flex flex-col">
-                  <span className="font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844] mb-1">
-                    HALAMAN
-                  </span>
-                  <span className="font-sans font-medium text-base text-[#1C1C18]">
-                    {book.pages || '384 Hlm'}
-                  </span>
-                </div>
-
-                {/* Penerbit */}
+              <div className="py-4 my-2 border-y border-[#C2C8C2]/30 grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-6">
                 <div className="flex flex-col">
                   <span className="font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844] mb-1">
                     PENERBIT
                   </span>
                   <span className="font-sans font-medium text-base text-[#1C1C18]">
-                    {book.publisher || 'Archipelago Press'}
+                    {book.publisher || '-'}
                   </span>
                 </div>
 
-                {/* Terbit */}
                 <div className="flex flex-col">
                   <span className="font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844] mb-1">
                     TERBIT
                   </span>
                   <span className="font-sans font-medium text-base text-[#1C1C18]">
-                    {book.publishYear || '2026'}
+                    {book.publishYear || book.year || '-'}
                   </span>
                 </div>
 
-                {/* ISBN */}
                 <div className="flex flex-col">
                   <span className="font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844] mb-1">
-                    ISBN
+                    ID BUKU
                   </span>
                   <span className="font-sans font-medium text-base text-[#1C1C18] truncate">
-                    {book.isbn || '978-602-03-8821-4'}
+                    {book.api_book_id || '-'}
                   </span>
                 </div>
               </div>
 
-              {/* Rating Overview Box */}
               <div className="my-6 p-5 sm:p-6 bg-[#F6F3ED] rounded-lg border border-[#C2C8C2]/20 flex flex-col sm:flex-row items-start sm:items-center gap-6">
-                
-                {/* Left Rating Big Number */}
                 <div className="flex flex-col items-start sm:items-center sm:pr-6 sm:border-r sm:border-[#C2C8C2]/30 flex-shrink-0">
                   <span className="font-serif text-4xl sm:text-[44px] leading-tight text-[#483E37]">
-                    {book.rating || 4.9}
+                    {book.rating != null ? book.rating : '-'}
                   </span>
                   <span className="font-sans font-medium text-[11px] tracking-[0.88px] text-[#424844] mt-1">
-                    {book.reviewsCount || '1.2k'} ulasan
+                    {book.reviewsCount || 0} ulasan
                   </span>
                 </div>
 
-                {/* Right Community Recommendation Blurb */}
                 <div className="flex flex-col gap-1 text-sm">
                   <p className="font-sans font-medium text-[#1C1C18]">
-                    {book.communityEndorsement || 'Karya yang sangat diapresiasi oleh komunitas pembaca Bookly.'}
+                    {book.rating_source === 'bookly'
+                      ? `Rata-rata dari ${book.reviews_count} ulasan pengguna Bookly.`
+                      : book.rating_source === 'google'
+                        ? 'Rating bersumber dari Google Books karena belum ada ulasan Bookly.'
+                        : 'Belum memiliki rating.'}
                   </p>
                   <p className="font-sans font-normal text-[#424844] leading-relaxed">
-                    {book.recommendationRate || '94% pembaca merekomendasikan buku ini untuk penikmat sastra kontemporer.'}
+                    Tambahkan ulasan Anda untuk berbagi penilaian dengan pembaca lain di Bookly.
                   </p>
                 </div>
               </div>
 
-              {/* Synopsis & Pull Quote */}
-              <div className="flex flex-col gap-5 text-[#1C1C18] font-sans text-base sm:text-lg leading-relaxed">
-                <p>
-                  {book.synopsisPara1 || 
-                    'Di sebuah kota pesisir utara yang senantiasa diselimuti kabut tipis, seorang mantan kartografer bernama Julian kembali untuk merawat rumah masa kecilnya. Di sana, ia menemukan tumpukan jurnal tua milik ibunya yang mencatat aliran sungai-sungai bawah tanah yang hilang dari peta resmi.'}
-                </p>
-
-                {/* Callout Pull Quote */}
-                <blockquote className="my-2 p-5 sm:p-6 bg-[#F0EEE8] border-l-4 border-[#483E37] rounded-r-lg">
-                  <p className="font-serif italic font-medium text-lg sm:text-[22px] leading-snug sm:leading-relaxed text-[#483E37]">
-                    {book.pullQuote || 
-                      '“Sebuah penjelajahan mendalam tentang kesunyian, memori, dan sungai sunyi yang membentuk batin kita...”'}
-                  </p>
-                </blockquote>
-
-                <p>
-                  {book.synopsisPara2 || 
-                    'Novel ini menenun narasi puitis antara realitas geografis dan lanskap emosional manusia. Melalui prosa yang tenang namun menghunjam, Valerie Vance mengajak kita menyelami rahasia yang tergenang di dalam diri setiap individu.'}
-                </p>
+              <div className="flex flex-col gap-5 text-[#1C1C18] font-sans text-base leading-relaxed">
+                <p>{book.description || 'Sinopsis untuk buku ini belum tersedia.'}</p>
               </div>
 
-              {/* Primary Action Buttons */}
               <div className="flex flex-wrap items-center gap-4 mt-8 pt-4">
-                {/* Mulai Baca / Buka Ruang Baca Cuplikan */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowReadingRoom(true)
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
-                    showToast('Membuka ruang baca cuplikan bab 1...')
-                  }}
-                  className="h-12 px-6 bg-[#483E37] hover:bg-[#3D342E] text-white font-sans font-medium text-base rounded shadow-sm flex items-center gap-2.5 transition-all cursor-pointer active:scale-[0.99]"
-                >
-                  <BookOpen className="w-4 h-4" />
-                  <span>Baca Cuplikan Bab 1 →</span>
-                </button>
-
-                {/* Tandai Sedang Dibaca */}
                 <button
                   type="button"
                   onClick={() => handleChangeReadingStatus('reading')}
-                  className="h-12 px-6 bg-[#FCF9F3] hover:bg-white border border-[#C2C8C2] hover:border-[#483E37] text-[#483E37] font-sans font-medium text-base rounded transition-all flex items-center gap-2.5 cursor-pointer active:scale-[0.99]"
+                  className="min-h-[44px] px-6 bg-[#483E37] hover:bg-[#3D342E] text-white font-sans font-medium text-sm rounded shadow-sm flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Bookmark className="w-4 h-4" />
-                  <span>Tandai Sedang Dibaca</span>
+                  <span>{inReadingList && readingStatus === 'reading' ? 'Sedang Dibaca' : 'Tandai Sedang Dibaca'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openCreateReviewModal}
+                  className="min-h-[44px] px-6 bg-[#FCF9F3] hover:bg-white border border-[#C2C8C2] hover:border-[#483E37] text-[#483E37] font-sans font-medium text-sm rounded transition-colors flex items-center gap-2 cursor-pointer"
+                >
+                  <MessageSquarePlus className="w-4 h-4" />
+                  <span>Tulis Ulasan</span>
                 </button>
               </div>
-
             </div>
-
           </div>
         </section>
 
-
-        {/* ========================================================================= */}
-        {/* 3. MIDDLE SECTION: COMMUNITY RATING DISTRIBUTION & TAGS                   */}
-        {/* ========================================================================= */}
-        <section 
-          aria-label="Community Rating Distribution and Characteristics"
-          className="my-16 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-12 py-16 sm:py-20 bg-[#F6F3ED] rounded-xl border border-[#C2C8C2]/20"
+        <section
+          aria-label="Distribusi Rating Bookly"
+          className="my-12 p-6 sm:p-10 bg-[#F6F3ED] rounded-xl border border-[#C2C8C2]/20"
         >
-          <div className="max-w-[1216px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-start">
-            
-            {/* Left Box: Distribusi Rating Komunitas */}
-            <div className="bg-[#FCF9F3] rounded-lg p-6 sm:p-10 shadow-[0px_1px_2px_rgba(0,0,0,0.05)] border border-[#C2C8C2]/30">
-              <h2 className="font-serif font-medium text-2xl sm:text-[28px] text-[#483E37] tracking-tight mb-6">
-                Distribusi Rating Komunitas
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
+            <div className="bg-[#FCF9F3] rounded-lg p-6 sm:p-8 border border-[#C2C8C2]/30">
+              <h2 className="font-serif font-medium text-2xl text-[#483E37] mb-4">
+                Distribusi Rating Bookly
               </h2>
-
-              <div className="flex flex-col gap-3.5">
-                {(book.ratingDistribution || []).map((row) => (
-                  <div key={row.stars} className="flex items-center gap-3 text-sm font-sans text-[#424844]">
-                    {/* Stars Label */}
-                    <span className="w-14 font-normal text-xs sm:text-sm text-[#424844] flex-shrink-0">
-                      {row.stars} Bintang
-                    </span>
-
-                    {/* Progress Bar Track */}
-                    <div className="flex-1 h-3 bg-[#F0EEE8] rounded-full overflow-hidden relative">
-                      <div
-                        className="h-full bg-[#483E37] rounded-full transition-all duration-700"
-                        style={{ width: `${row.percentage}%` }}
-                      />
+              {ratingDistribution.length === 0 ? (
+                <p className="text-sm text-[#424844]">
+                  Belum ada ulasan dari pengguna Bookly untuk buku ini.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {ratingDistribution.map((row) => (
+                    <div key={row.stars} className="flex items-center gap-3 text-sm font-sans text-[#424844]">
+                      <span className="w-16 text-xs sm:text-sm flex-shrink-0">{row.stars} Bintang</span>
+                      <div className="flex-1 h-3 bg-[#F0EEE8] rounded-full overflow-hidden">
+                        <div className="h-full bg-[#483E37] rounded-full" style={{ width: `${row.percentage}%` }} />
+                      </div>
+                      <span className="w-16 text-right text-xs flex-shrink-0">
+                        {row.count} ({row.percentage}%)
+                      </span>
                     </div>
-
-                    {/* Percentage Text */}
-                    <span className="w-10 text-right font-normal text-xs sm:text-sm text-[#424844] flex-shrink-0">
-                      {row.percentage}%
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Right Box: Karakteristik Buku (Tags / Chips) */}
             <div className="flex flex-col justify-center">
-              <h2 className="font-serif font-medium text-2xl sm:text-[28px] text-[#483E37] tracking-tight mb-3">
-                Karakteristik Buku
+              <h2 className="font-serif font-medium text-2xl text-[#483E37] mb-3">
+                Kategori Buku
               </h2>
-              <p className="font-sans text-sm sm:text-base leading-relaxed text-[#424844] mb-6">
-                Label yang paling sering disematkan oleh para pembaca untuk menggambarkan atmosfer dan gaya penulisan novel ini:
-              </p>
-
-              {/* Chips Cloud */}
-              <div className="flex flex-wrap gap-2.5 sm:gap-3">
-                {(book.characteristics || ['Melankolis', 'Puitis & Liris', 'Eksplorasi Memori', 'Pesisir Sunyi', 'Filsafat Hidup']).map((tag, idx) => (
-                  <span
-                    key={idx}
-                    className="px-4 py-2 bg-[#EAE2DC] hover:bg-[#D6C8BE] transition-colors rounded-xl font-sans font-medium text-sm sm:text-base text-[#2E2722] cursor-default"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
+              {book.categories && book.categories.length > 0 ? (
+                <div className="flex flex-wrap gap-2.5">
+                  {book.categories.map((cat, idx) => (
+                    <span
+                      key={idx}
+                      className="px-4 py-2 bg-[#EAE2DC] rounded-xl font-sans font-medium text-sm text-[#2E2722]"
+                    >
+                      {cat}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-[#424844]">Buku ini belum memiliki kategori.</p>
+              )}
             </div>
-
           </div>
         </section>
 
-
-        {/* ========================================================================= */}
-        {/* 4. BOTTOM SECTION: REVIEWS FEED                                           */}
-        {/* ========================================================================= */}
         <section aria-label="Community Reviews Feed" className="py-8">
-          
-          {/* Header & Filter Controls Bar */}
-          <div className="pb-6 mb-10 border-b border-[#C2C8C2]/30 flex flex-col md:flex-row items-start md:items-end justify-between gap-6">
+          <div className="pb-6 mb-8 border-b border-[#C2C8C2]/30 flex flex-col md:flex-row items-start md:items-end justify-between gap-6">
             <div>
-              <h2 className="font-serif font-medium text-3xl sm:text-[36px] text-[#483E37] tracking-tight mb-2">
-                Ulasan Pembaca
+              <h2 className="font-serif font-medium text-3xl text-[#483E37] tracking-tight mb-1">
+                Ulasan Pembaca ({reviewsList.length})
               </h2>
-              <p className="font-sans text-sm sm:text-base text-[#424844]">
-                Suara dan perenungan dari komunitas penjelajah aksara.
+              <p className="font-sans text-sm text-[#424844]">
+                Catatan dan penilaian pembaca Bookly untuk buku ini.
               </p>
             </div>
 
-            {/* Controls */}
             <div className="flex flex-wrap items-center gap-3">
-              {/* Sort Dropdown */}
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="h-9 px-3 bg-[#F0EEE8] hover:bg-[#EBE8E2] border border-transparent rounded text-xs sm:text-sm font-sans text-[#1C1C18] focus:outline-none focus:border-[#483E37] cursor-pointer"
+                onChange={(e) => {
+                  setSortBy(e.target.value)
+                  setCurrentPage(1)
+                }}
+                aria-label="Urutkan ulasan"
+                className="min-h-[40px] px-3 bg-[#F0EEE8] rounded text-xs sm:text-sm font-sans text-[#1C1C18] focus:outline-none focus:ring-2 focus:ring-[#483E37] cursor-pointer"
               >
                 <option value="newest">Ulasan Terbaru</option>
                 <option value="highest">Rating Tertinggi</option>
                 <option value="lowest">Rating Terendah</option>
-                <option value="helpful">Paling Membantu</option>
               </select>
 
-              {/* Spoiler Toggle Checkbox */}
-              <label className="h-9 px-3 bg-[#F0EEE8] rounded flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-sans text-[#1C1C18] select-none">
-                <input
-                  type="checkbox"
-                  checked={showSpoilers}
-                  onChange={(e) => setShowSpoilers(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded text-[#483E37] accent-[#483E37] cursor-pointer"
-                />
-                <span>Tampilkan Spoiler</span>
-              </label>
-
-              {/* Write Review CTA Button */}
               <button
                 type="button"
-                onClick={() => setShowReviewModal(true)}
-                className="h-9 px-4 bg-[#483E37] hover:bg-[#3D342E] text-white rounded text-xs sm:text-sm font-sans font-medium flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                onClick={openCreateReviewModal}
+                className="min-h-[40px] px-4 bg-[#483E37] hover:bg-[#3D342E] text-white rounded text-xs sm:text-sm font-sans font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <MessageSquarePlus className="w-3.5 h-3.5" />
                 <span>Tulis Ulasan</span>
@@ -771,198 +619,139 @@ export default function BookDetailPage({
             </div>
           </div>
 
-          {/* Reviews Feed List */}
-          <div className="flex flex-col gap-8">
-            {sortedReviews.map((rev) => {
-              const isSpoilerHidden = rev.hasSpoiler && !showSpoilers && !revealedSpoilers[rev.id]
-
-              return (
-                <article
-                  key={rev.id}
-                  className="bg-[#FCFAF7] border border-[#E8E2D8] rounded-lg p-6 sm:p-10 shadow-[0px_1px_2px_rgba(0,0,0,0.05)] transition-all hover:border-[#483E37]/20"
-                >
-                  {/* Top Reviewer Row */}
-                  <div className="flex items-start justify-between gap-4 mb-4">
-                    <div className="flex items-center gap-4">
-                      {/* Avatar initial badge */}
-                      <div className="w-11 h-11 rounded-xl bg-[#E5E2DC] flex items-center justify-center font-serif font-medium text-xl text-[#483E37] flex-shrink-0">
-                        {rev.avatar || rev.name.charAt(0)}
-                      </div>
-
-                      <div className="flex flex-col">
-                        <div className="flex items-center gap-2">
-                          <h3 className="font-sans font-medium text-base text-[#1C1C18]">
-                            {rev.name}
-                          </h3>
+          {pagedReviews.length === 0 ? (
+            <div className="p-10 rounded-xl bg-[#FAF7F2] border border-[#ECE4D8] text-center">
+              <p className="font-serif text-lg text-[#483E37] mb-1">Belum ada ulasan untuk buku ini.</p>
+              <p className="text-xs text-[#424844] mb-4">Jadilah pembaca pertama yang menuliskan ulasan.</p>
+              <button
+                type="button"
+                onClick={openCreateReviewModal}
+                className="px-4 py-2 bg-[#483E37] text-white rounded-lg text-xs font-medium cursor-pointer"
+              >
+                Tulis Ulasan Pertama
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-6">
+              {pagedReviews.map((rev) => {
+                const isOwner = currentUser && Number(rev.user_id) === Number(currentUser.user_id)
+                const isAdmin = currentUser?.role === 'admin'
+                return (
+                  <article
+                    key={rev.id}
+                    className="bg-[#FCFAF7] border border-[#E8E2D8] rounded-lg p-6 sm:p-8 shadow-[0px_1px_2px_rgba(0,0,0,0.05)]"
+                  >
+                    <div className="flex items-start justify-between gap-4 mb-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-[#E5E2DC] flex items-center justify-center font-serif font-medium text-lg text-[#483E37] flex-shrink-0">
+                          {(rev.name || 'P').charAt(0).toUpperCase()}
                         </div>
-                        <span className="font-sans font-medium text-[11px] tracking-[0.88px] uppercase text-[#424844]">
-                          {rev.role || 'PEMBACA TERVERIFIKASI'}
+                        <div>
+                          <h3 className="font-sans font-medium text-base text-[#1C1C18]">{rev.name}</h3>
+                          <span className="font-sans text-xs text-[#424844]">{rev.date}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-semibold text-[#835418]">
+                          Rating {rev.rating} / 5
                         </span>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => openEditReviewModal(rev)}
+                            className="p-1.5 text-[#424844] hover:text-[#483E37] rounded hover:bg-[#EFE8DD] cursor-pointer"
+                            aria-label="Edit ulasan"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {(isOwner || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteReview(rev.review_id || rev.id)}
+                            className="p-1.5 text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                            aria-label="Hapus ulasan"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    {/* Rating Info */}
-                    <div className="flex items-center text-xs font-semibold text-[#835418] flex-shrink-0">
-                      Rating {rev.rating} / 5
-                    </div>
-                  </div>
+                    <p className="font-sans text-base leading-relaxed text-[#1C1C18]">
+                      {rev.content || 'Pengguna memberikan penilaian bintang tanpa komentar tertulis.'}
+                    </p>
+                  </article>
+                )
+              })}
+            </div>
+          )}
 
-                  {/* Spoiler Tag Badge */}
-                  {rev.hasSpoiler && (
-                    <div className="flex items-center gap-1.5 mb-3 text-[#BA1A1A]">
-                      <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                      <span className="font-sans font-medium text-[11px] tracking-[0.88px] uppercase">
-                        {rev.spoilerLabel || 'MENGANDUNG SPOILER'}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Review Text Content */}
-                  <div className="my-3 font-sans text-base sm:text-lg leading-relaxed text-[#1C1C18]">
-                    {isSpoilerHidden ? (
-                      <div className="p-4 bg-[#F0EEE8] rounded-md border border-[#E8E2D8] flex items-center justify-between gap-4">
-                        <span className="font-sans text-sm text-[#737973] italic">
-                          Ulasan ini disembunyikan karena memuat spoiler cerita.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => toggleRevealSpoiler(rev.id)}
-                          className="text-xs font-sans font-medium text-[#483E37] underline flex items-center gap-1 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Buka Spoiler
-                        </button>
-                      </div>
-                    ) : (
-                      <p>{rev.content}</p>
-                    )}
-                  </div>
-
-                  {/* Review Card Footer with Helpful Button & Date */}
-                  <div className="pt-4 mt-4 border-t border-[#E8E2D8]/60 flex items-center justify-between text-xs sm:text-sm font-sans text-[#424844]">
-                    <button
-                      type="button"
-                      onClick={() => handleLikeReview(rev.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded transition-colors cursor-pointer ${
-                        rev.userLiked 
-                          ? 'bg-[#483E37] text-white' 
-                          : 'hover:bg-[#F0EEE8] text-[#424844]'
-                      }`}
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                      <span>Membantu ({rev.likes})</span>
-                    </button>
-
-                    <span className="text-[11px] font-medium tracking-[0.88px] text-[#424844]/80">
-                      {rev.date}
-                    </span>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-
-          {/* Pagination Bar */}
-          <div className="mt-12 pt-6 flex items-center justify-center gap-2 font-sans text-sm">
-            <button
-              type="button"
-              disabled={currentPage === 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="px-4 py-2 border border-[#C2C8C2] rounded bg-[#FCF9F3] hover:bg-white text-[#1C1C18] font-medium disabled:opacity-50 cursor-pointer"
-            >
-              Sebelumnya
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage(1)}
-              className={`w-9 h-9 rounded font-medium cursor-pointer ${
-                currentPage === 1 ? 'bg-[#483E37] text-white' : 'border border-[#C2C8C2] bg-[#FCF9F3]'
-              }`}
-            >
-              1
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage(2)}
-              className={`w-9 h-9 rounded font-medium cursor-pointer ${
-                currentPage === 2 ? 'bg-[#483E37] text-white' : 'border border-[#C2C8C2] bg-[#FCF9F3]'
-              }`}
-            >
-              2
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage(3)}
-              className={`w-9 h-9 rounded font-medium cursor-pointer ${
-                currentPage === 3 ? 'bg-[#483E37] text-white' : 'border border-[#C2C8C2] bg-[#FCF9F3]'
-              }`}
-            >
-              3
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage((p) => p + 1)}
-              className="px-4 py-2 border border-[#C2C8C2] rounded bg-[#FCF9F3] hover:bg-white text-[#1C1C18] font-medium cursor-pointer"
-            >
-              Selanjutnya
-            </button>
-          </div>
-
+          {totalReviewPages > 1 && (
+            <div className="mt-10 pt-6 flex items-center justify-center gap-2 font-sans text-sm">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-4 py-2 border border-[#C2C8C2] rounded bg-[#FCF9F3] hover:bg-white text-[#1C1C18] font-medium disabled:opacity-50 cursor-pointer"
+              >
+                Sebelumnya
+              </button>
+              <span className="px-3 text-xs font-medium text-[#424844]">
+                Halaman {currentPage} dari {totalReviewPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= totalReviewPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalReviewPages, p + 1))}
+                className="px-4 py-2 border border-[#C2C8C2] rounded bg-[#FCF9F3] hover:bg-white text-[#1C1C18] font-medium disabled:opacity-50 cursor-pointer"
+              >
+                Selanjutnya
+              </button>
+            </div>
+          )}
         </section>
-        </>
-        )}
-
       </div>
 
-      {/* ========================================================================= */}
-      {/* 5. WRITE REVIEW MODAL                                                     */}
-      {/* ========================================================================= */}
       {showReviewModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#FCF9F3] border border-[#C2C8C2]/40 rounded-lg max-w-lg w-full p-6 sm:p-8 shadow-2xl relative">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowReviewModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-modal-title"
+            className="bg-[#FCF9F3] border border-[#C2C8C2]/40 rounded-lg max-w-lg w-full p-6 sm:p-8 shadow-2xl relative"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => setShowReviewModal(false)}
-              className="absolute top-5 right-5 text-[#737973] hover:text-[#483E37] p-1"
+              aria-label="Tutup modal ulasan"
+              className="absolute top-5 right-5 text-[#424844] hover:text-[#483E37] p-1 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <h3 className="font-serif font-medium text-2xl text-[#483E37] mb-1">
-              Tulis Ulasan Buku
+            <h3 id="review-modal-title" className="font-serif font-medium text-2xl text-[#483E37] mb-1">
+              {editingReviewId ? 'Edit Ulasan Buku' : 'Tulis Ulasan Buku'}
             </h3>
             <p className="font-sans text-xs sm:text-sm text-[#424844] mb-6">
-              Bagikan impresi dan perenungan membacamu untuk <span className="font-medium">{book.title}</span>.
+              Untuk buku <span className="font-medium">{book.title}</span>.
             </p>
 
             <form onSubmit={handleSubmitReview} className="flex flex-col gap-4">
-              {/* Reviewer Name */}
               <div className="flex flex-col gap-1.5">
-                <label className="font-sans font-medium text-xs text-[#261910]">
-                  Nama Anda / Nama Pena
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newReview.name}
-                  onChange={(e) => setNewReview({ ...newReview, name: e.target.value })}
-                  placeholder="e.g. Raden Ayu"
-                  className="h-10 px-3 bg-white border border-[#C2C8C2] rounded text-sm text-[#1C1C18] focus:outline-none focus:border-[#483E37]"
-                />
-              </div>
-
-              {/* Rating Select */}
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans font-medium text-xs text-[#261910]">
-                  Beri Rating
-                </label>
+                <label className="font-sans font-medium text-xs text-[#261910]">Beri Rating</label>
                 <div className="flex items-center gap-2">
                   {[1, 2, 3, 4, 5].map((val) => (
                     <button
                       key={val}
                       type="button"
-                      onClick={() => setNewReview({ ...newReview, rating: val })}
-                      className={`w-9 h-9 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      onClick={() => setNewReview((prev) => ({ ...prev, rating: val }))}
+                      className={`w-10 h-10 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                         val <= newReview.rating
                           ? 'bg-[#483E37] text-white shadow-xs'
                           : 'bg-white border border-[#C2C8C2] text-[#424844] hover:border-[#483E37]'
@@ -977,56 +766,40 @@ export default function BookDetailPage({
                 </div>
               </div>
 
-              {/* Review Content */}
               <div className="flex flex-col gap-1.5">
-                <label className="font-sans font-medium text-xs text-[#261910]">
-                  Ulasan Lengkap
+                <label htmlFor="review-text-input" className="font-sans font-medium text-xs text-[#261910]">
+                  Ulasan (opsional)
                 </label>
                 <textarea
+                  id="review-text-input"
                   rows={4}
-                  required
                   value={newReview.content}
-                  onChange={(e) => setNewReview({ ...newReview, content: e.target.value })}
-                  placeholder="Tuliskan pengalamanmu membaca buku ini..."
+                  onChange={(e) => setNewReview((prev) => ({ ...prev, content: e.target.value }))}
+                  placeholder="Tuliskan pendapat Anda tentang buku ini..."
                   className="p-3 bg-white border border-[#C2C8C2] rounded text-sm text-[#1C1C18] focus:outline-none focus:border-[#483E37] resize-none"
                 />
               </div>
 
-              {/* Has Spoiler Checkbox */}
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="modalSpoiler"
-                  checked={newReview.hasSpoiler}
-                  onChange={(e) => setNewReview({ ...newReview, hasSpoiler: e.target.checked })}
-                  className="w-4 h-4 rounded text-[#483E37] accent-[#483E37] cursor-pointer"
-                />
-                <label htmlFor="modalSpoiler" className="font-sans text-xs text-[#424844] cursor-pointer select-none">
-                  Ulasan ini mengandung spoiler jalan cerita (akan disembunyikan secara default).
-                </label>
-              </div>
-
-              {/* Submit Buttons */}
-              <div className="flex items-center justify-end gap-3 mt-4">
+              <div className="flex items-center justify-end gap-3 mt-2">
                 <button
                   type="button"
                   onClick={() => setShowReviewModal(false)}
-                  className="px-4 py-2 border border-[#C2C8C2] rounded text-sm font-sans font-medium text-[#424844] hover:bg-white cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 border border-[#C2C8C2] rounded text-sm font-sans font-medium text-[#424844] hover:bg-white cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#483E37] hover:bg-[#3D342E] text-white rounded text-sm font-sans font-medium shadow-sm cursor-pointer"
+                  disabled={submittingReview}
+                  className="min-h-[40px] px-5 py-2 bg-[#483E37] hover:bg-[#3D342E] text-white rounded text-sm font-sans font-medium shadow-sm cursor-pointer disabled:opacity-60"
                 >
-                  Kirim Ulasan
+                  {submittingReview ? 'Menyimpan...' : editingReviewId ? 'Simpan Perubahan' : 'Kirim Ulasan'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
     </div>
   )
 }

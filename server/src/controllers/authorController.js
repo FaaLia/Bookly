@@ -5,7 +5,23 @@ exports.list = async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
     const { rows } = await pool.query(
-      `SELECT a.author_id, a.author_name, a.biography, COUNT(ba.book_id)::int AS books_count
+      `SELECT a.author_id, a.author_name, a.biography,
+              COUNT(DISTINCT ba.book_id)::int AS books_count,
+              COALESCE(
+                (SELECT json_agg(DISTINCT c.category_name)
+                 FROM book_authors ba2
+                 JOIN book_categories bc ON bc.book_id = ba2.book_id
+                 JOIN categories c ON c.category_id = bc.category_id
+                 WHERE ba2.author_id = a.author_id),
+                '[]'::json
+              ) AS categories,
+              COALESCE(
+                (SELECT json_agg(b.title ORDER BY b.title)
+                 FROM book_authors ba3
+                 JOIN books b ON b.book_id = ba3.book_id
+                 WHERE ba3.author_id = a.author_id),
+                '[]'::json
+              ) AS book_titles
        FROM authors a
        LEFT JOIN book_authors ba ON ba.author_id = a.author_id
        WHERE a.author_name ILIKE $1
@@ -34,7 +50,11 @@ exports.getDetail = async (req, res) => {
     if (!author.rows[0]) return res.status(404).json({ message: 'Penulis tidak ditemukan' });
 
     const books = await pool.query(
-      `SELECT b.book_id, b.api_book_id, b.title, b.cover_image, b.published_date
+      `SELECT b.book_id, b.api_book_id, b.title, b.description, b.cover_image, b.published_date,
+              COALESCE((SELECT json_agg(c.category_name ORDER BY c.category_name)
+                        FROM book_categories bc
+                        JOIN categories c ON c.category_id = bc.category_id
+                        WHERE bc.book_id = b.book_id), '[]'::json) AS categories
        FROM books b
        JOIN book_authors ba ON ba.book_id = b.book_id
        WHERE ba.author_id = $1
